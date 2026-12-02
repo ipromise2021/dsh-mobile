@@ -1,0 +1,30 @@
+.pairing-page { position: relative; height: 100vh; overflow: hidden; background: #07182b; }
+.ocean-grid { position: absolute; inset: 0; opacity: .18; background-image: linear-gradient(#8ab9f0 1px, transparent 1px), linear-gradient(90deg, #8ab9f0 1px, transparent 1px); background-size: 96px 96px; }
+.ocean-orb { position: absolute; border-radius: 50%; filter: blur(70px); }
+.orb-one { width: 600px; height: 600px; right: -260px; top: 10%; background: #286ac466; }
+.orb-two { width: 500px; height: 500px; left: -200px; bottom: 0; background: #144c9066; }
+.pairing-scroll { position: relative; height: 100%; }
+.pairing-content { max-width: 680px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 64px) 40px calc(env(safe-area-inset-bottom) + 32px); }
+.brand-mark { display: inline-flex; align-items: center; justify-content: center; width: 68px; height: 68px; border: 1px solid #bfd4ff66; border-radius: 22px; font-size: 36px; font-weight: 700; transform: rotate(-10deg); background: #bfd4ff12; }
+.brand-name { display: inline-block; margin-left: 22px; font-size: 36px; font-weight: 600; letter-spacing: -1px; vertical-align: middle; }
+.brand-name text { display: inline-block; vertical-align: middle; margin-left: 12px; padding: 5px 8px; border: 1px solid #f7f8fa77; border-radius: 5px; font-size: 13px; letter-spacing: 1px; }
+.brand-caption { margin-top: 18px; color: #91a6bf; font-size: 18px; letter-spacing: 3px; }
+.hero { margin: 128px 0 64px; }
+.eyebrow { color: #91baff; font-size: 16px; letter-spacing: 3px; }
+.hero-title { margin: 18px 0; font-size: 58px; font-weight: 600; letter-spacing: 2px; }
+.hero-description { max-width: 540px; color: #b1c1d6; font-size: 27px; line-height: 1.75; }
+.glass-card { border: 1px solid #bfd4ff3b; border-radius: 28px; background: #bfd4ff12; box-shadow: 0 20px 70px #0002, inset 0 1px #fff1; }
+.pairing-card { padding: 32px; }
+.card-title { font-size: 30px; font-weight: 600; }
+.card-description { margin: 18px 0 28px; color: #a7b9cf; font-size: 24px; line-height: 1.65; }
+.primary-button, .secondary-button { display: flex; align-items: center; justify-content: center; gap: 20px; width: 100%; min-height: 88px; border-radius: 18px; font-size: 28px; }
+.primary-button { color: white; background: #2e6be6; box-shadow: 0 8px 24px #2e6be633; }
+.primary-button[disabled] { opacity: .45; }
+.secondary-button { margin-top: 14px; color: #c6d5e9; background: #ffffff08; }
+.pairing-input { height: 96px; margin-bottom: 20px; padding: 0 22px; border: 1px solid #bfd4ff44; border-radius: 16px; color: white; font-size: 24px; background: #07182b66; }
+.placeholder { color: #8295af; }
+.error-message { margin-top: 20px; color: #ffc4bf; font-size: 24px; line-height: 1.6; }
+.security-note { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 32px 0; color: #91a6bf; font-size: 21px; }
+.status-dot { width: 12px; height: 12px; border-radius: 50%; background: #45d49d; box-shadow: 0 0 14px #45d49d66; }
+.pairing-footer { margin-top: 72px; color: #5f7591; text-align: center; font-size: 17px; letter-spacing: 3px; }
+.pairing-progress { display: flex; align-items: center; gap: 14px; padding: 24px 0; color: #cbdcf2; font-size: 26px; }

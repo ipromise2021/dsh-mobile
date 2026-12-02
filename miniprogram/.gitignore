@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.npm-cache/
+.env
+.env.*
+!.env.example
+*.log
+project.private.config.json
+.taro-home/
+.swc/
+.temp/

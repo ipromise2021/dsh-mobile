@@ -1,0 +1,72 @@
+.work-sheet { display: flex; flex-direction: column; width: 100%; height: 82vh; padding: 14px 0 calc(env(safe-area-inset-bottom) + 8px); border-radius: 30px 30px 0 0; background: #0d2238; }
+.work-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 28px 12px; }
+.work-close { padding: 8px 18px; border-radius: 999px; color: #a9c8ff; font-size: 23px; background: #2e6be61f; }
+.work-scroll { flex: 1; min-height: 0; padding: 0 26px; }
+.panel-block { padding-bottom: 20px; }
+.section-caption { margin: 18px 0 10px; color: #8fa5bd; font-size: 21px; letter-spacing: 2px; }
+.goal-card { margin-bottom: 18px; padding: 18px; border: 1px solid #7c6bd855; border-radius: 18px; background: #7c6bd814; }
+.goal-head { display: flex; align-items: center; justify-content: space-between; }
+.goal-label { color: #a99cf0; font-size: 20px; letter-spacing: 2px; }
+.goal-phase { padding: 3px 10px; border-radius: 999px; font-size: 19px; background: #ffffff14; }
+.goal-phase.phase-completed { color: #6ee7b7; background: #10b9811f; }
+.goal-phase.phase-paused { color: #f7c37a; background: #f59e0b1f; }
+.goal-objective { margin: 10px 0 8px; color: #e6eefb; font-size: 26px; font-weight: 500; line-height: 1.5; }
+.goal-meta { color: #8fa5bd; font-size: 20px; }
+.progress-row { display: flex; align-items: baseline; justify-content: space-between; }
+.progress-title { color: #dbe7f7; font-size: 24px; }
+.progress-value { color: #8fa5bd; font-size: 21px; font-variant-numeric: tabular-nums; }
+.progress-bar { height: 6px; margin: 10px 0 14px; border-radius: 99px; background: #ffffff14; overflow: hidden; }
+.progress-fill { height: 100%; background: #2e6be6; }
+.task-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; }
+.task-dot { flex: none; width: 14px; height: 14px; margin-top: 8px; border-radius: 50%; background: #5f7591; }
+.task-dot.completed { background: #45d49d; }
+.task-dot.in_progress { background: #f7b243; box-shadow: 0 0 8px #f7b24399; }
+.task-content { flex: 1; color: #cfdcec; font-size: 23px; line-height: 1.5; }
+.task-content.completed { color: #7f97b3; text-decoration: line-through; }
+.member-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #ffffff10; }
+.member-avatar { display: flex; flex: none; align-items: center; justify-content: center; width: 52px; height: 52px; border-radius: 50%; color: #0a1520; font-size: 22px; font-weight: 600; background: #a9c8ff; }
+.member-avatar.sub { color: #a99cf0; background: #7c6bd82e; }
+.member-main { flex: 1; min-width: 0; }
+.member-name { color: #e6eefb; font-size: 24px; }
+.member-meta { margin-top: 3px; color: #7f97b3; font-size: 19px; }
+.team-task { margin-bottom: 10px; padding: 14px; border: 1px solid #ffffff14; border-radius: 14px; background: #ffffff08; }
+.team-task-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.team-task-subject { flex: 1; min-width: 0; color: #e6eefb; font-size: 23px; }
+.task-badge { flex: none; padding: 3px 9px; border-radius: 6px; color: #8fa5bd; font-size: 18px; background: #ffffff12; }
+.task-badge.in_progress { color: #f7c37a; background: #f59e0b1f; }
+.task-badge.completed { color: #6ee7b7; background: #10b9811f; }
+.task-badge.blocked { color: #ffb4ae; background: #ef44441f; }
+.team-task-meta { margin-top: 6px; color: #7f97b3; font-size: 19px; }
+.schedule-row { margin-bottom: 12px; padding: 16px; border: 1px solid #ffffff14; border-radius: 16px; background: #ffffff08; }
+.schedule-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.schedule-title { flex: 1; min-width: 0; color: #e6eefb; font-size: 24px; }
+.schedule-meta { margin-top: 6px; color: #7f97b3; font-size: 19px; }
+.schedule-run { margin-top: 10px; padding: 10px 16px; border-radius: 10px; color: #a9c8ff; font-size: 20px; background: #2e6be61f; }
+.plugin-row { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid #ffffff10; }
+.plugin-main { flex: 1; min-width: 0; }
+.plugin-name { color: #e6eefb; font-family: Menlo, monospace; font-size: 22px; }
+.plugin-meta { margin-top: 3px; color: #7f97b3; font-size: 19px; }
+.toggle { display: flex; flex: none; align-items: center; width: 76px; height: 42px; padding: 4px; border-radius: 999px; background: #ffffff1f; }
+.toggle.on { background: #2e6be6; }
+.toggle-knob { width: 34px; height: 34px; border-radius: 50%; background: #ffffff; transition: transform .18s; }
+.toggle.on .toggle-knob { transform: translateX(34px); }
+.panel-note { margin-top: 16px; color: #6d8bab; font-size: 19px; line-height: 1.6; }
+.panel-warning { margin-bottom: 12px; padding: 12px 14px; border: 1px solid #f59e0b55; border-radius: 12px; color: #f7c37a; font-size: 20px; background: #f59e0b14; }
+.toggle.readonly { opacity: .45; }
+.goal-input { width: 100%; margin-top: 10px; padding: 14px; border: 1px solid #ffffff1f; border-radius: 12px; color: #e6eefb; font-size: 24px; line-height: 1.5; background: #ffffff0a; }
+.goal-input.small { font-size: 21px; }
+.goal-actions { display: flex; gap: 8px; margin-top: 12px; }
+.goal-button { flex: 1; padding: 12px 0; border-radius: 10px; color: #cfdcec; font-size: 21px; background: #ffffff14; text-align: center; }
+.goal-button.primary { color: white; background: #2e6be6; }
+.goal-button.danger { color: #ffb4ae; background: #ef44441f; }
+.new-schedule { margin-bottom: 14px; padding: 16px 0; border: 1px dashed #bfd4ff44; border-radius: 14px; color: #a9c8ff; font-size: 23px; text-align: center; background: #bfd4ff0a; }
+.schedule-actions { display: flex; gap: 8px; margin-top: 10px; }
+.schedule-actions .schedule-run { flex: 1; margin-top: 0; text-align: center; }
+.schedule-run.secondary { color: #cfdcec; background: #ffffff14; }
+.schedule-run.danger { color: #ffb4ae; background: #ef44441f; }
+.form-field { margin-bottom: 16px; }
+.form-label { display: block; margin-bottom: 8px; color: #8fa5bd; font-size: 20px; }
+.form-input { width: 100%; padding: 14px; border: 1px solid #ffffff1f; border-radius: 12px; color: #e6eefb; font-size: 23px; background: #ffffff0a; }
+.form-input.area { min-height: 120px; line-height: 1.5; }
+.form-input.mono { font-family: Menlo, monospace; font-size: 20px; }
+.form-hint { display: block; margin-top: 6px; color: #6d8bab; font-size: 18px; }

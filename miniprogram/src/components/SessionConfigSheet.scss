@@ -1,0 +1,14 @@
+.config-sheet { width: 100%; max-height: 82vh; padding: 18px 30px calc(env(safe-area-inset-bottom) + 26px); border-radius: 34px 34px 0 0; background: #0d2238; }
+.config-scroll { max-height: 58vh; }
+.config-section-title { margin: 22px 0 10px; color: #8fa5bd; font-size: 21px; letter-spacing: 2px; }
+.config-hint { color: #7f97b3; font-size: 22px; }
+.config-group { margin-bottom: 8px; }
+.config-group-title { margin: 6px 0; color: #a9bcd4; font-size: 22px; }
+.config-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px; margin-bottom: 8px; border: 1px solid #ffffff1a; border-radius: 14px; background: #ffffff08; }
+.config-option.selected { border-color: #2e6be6aa; background: #2e6be620; }
+.config-option.broken { opacity: .6; }
+.config-option-main { flex: 1; min-width: 0; }
+.config-option-label { color: #e6eefb; font-size: 25px; }
+.config-option-detail { margin-top: 4px; color: #8fa5bd; font-size: 21px; }
+.config-option-detail.danger { color: #ffb4ae; }
+.config-note { margin: 20px 0 10px; color: #6d8bab; font-size: 20px; line-height: 1.6; }

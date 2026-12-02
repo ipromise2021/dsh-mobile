@@ -1,0 +1,48 @@
+.file-sheet { display: flex; flex-direction: column; width: 100%; height: 86vh; padding: 14px 0 calc(env(safe-area-inset-bottom) + 8px); border-radius: 30px 30px 0 0; background: #0d2238; }
+.file-sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 28px 12px; }
+.file-close { padding: 8px 18px; border-radius: 999px; color: #a9c8ff; font-size: 23px; background: #2e6be61f; }
+.file-scroll { flex: 1; min-height: 0; padding: 0 24px; }
+.changes-block { margin-bottom: 18px; padding: 16px; border: 1px solid #ffffff14; border-radius: 18px; background: #ffffff08; }
+.changes-title { color: #dbe7f7; font-size: 23px; }
+.changes-stats { margin: 6px 0 10px; display: flex; gap: 14px; font-size: 21px; }
+.change-row { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid #ffffff12; }
+.change-main { flex: 1; min-width: 0; }
+.change-path { overflow: hidden; color: #cfdcec; font-family: Menlo, monospace; font-size: 22px; text-overflow: ellipsis; white-space: nowrap; }
+.change-meta { margin-top: 3px; color: #7f97b3; font-size: 19px; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; margin: 6px 0 12px; }
+.crumb { color: #8fb4ea; font-size: 21px; }
+.file-row { display: flex; align-items: center; gap: 12px; padding: 16px 0; border-bottom: 1px solid #ffffff10; }
+.file-icon { display: flex; flex: none; align-items: center; justify-content: center; width: 52px; height: 52px; border-radius: 12px; color: #a9c8ff; font-size: 17px; background: #ffffff12; }
+.file-icon.kind-dir { color: #6aa6ff; background: #2e6be61f; }
+.file-icon.kind-image { color: #6ee7b7; background: #10b9811f; }
+.file-icon.kind-pdf { color: #ff9f96; background: #ef44441f; }
+.file-icon.kind-code { color: #f7c37a; background: #f59e0b1f; }
+.file-main { flex: 1; min-width: 0; }
+.file-name { overflow: hidden; color: #e6eefb; font-size: 24px; text-overflow: ellipsis; white-space: nowrap; }
+.file-meta { margin-top: 3px; color: #7f97b3; font-size: 19px; }
+.chevron { color: #5f7591; font-size: 26px; }
+.diff-loading { padding: 40px 0; color: #8fa5bd; font-size: 23px; text-align: center; }
+.diff-state { padding: 40px 20px; text-align: center; }
+.diff-state-title { color: #dbe7f7; font-size: 27px; font-weight: 600; }
+.diff-state-text { margin: 12px 0 20px; color: #8fa5bd; font-size: 22px; line-height: 1.6; }
+.diff-panel { padding-bottom: 20px; }
+.diff-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.diff-title { flex: 1; min-width: 0; overflow: hidden; color: #dbe7f7; font-family: Menlo, monospace; font-size: 22px; text-overflow: ellipsis; white-space: nowrap; }
+.diff-stats { display: flex; gap: 10px; font-family: Menlo, monospace; font-size: 21px; }
+.diff-added { color: #6ee7b7; }
+.diff-deleted { color: #ff9f96; }
+.diff-flags { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; }
+.diff-flag { padding: 3px 9px; border-radius: 5px; color: #8fa5bd; font-size: 18px; background: #ffffff12; }
+.diff-flag.warn { color: #f7c37a; background: #f59e0b1f; }
+.diff-hunk { margin-bottom: 14px; border: 1px solid #ffffff12; border-radius: 12px; overflow: hidden; }
+.hunk-header { padding: 8px 10px; color: #8fb4ea; font-family: Menlo, monospace; font-size: 19px; background: #ffffff0d; }
+.diff-row { display: flex; align-items: flex-start; gap: 6px; padding: 1px 8px; }
+.diff-row.add { background: #10b98118; }
+.diff-row.del { background: #ef444418; }
+.diff-line-no { flex: none; width: 46px; color: #5f7591; font-family: Menlo, monospace; font-size: 17px; text-align: right; }
+.diff-mark { flex: none; width: 14px; color: #8fa5bd; font-family: Menlo, monospace; font-size: 18px; }
+.diff-text { flex: 1; color: #dbe7f7; font-family: Menlo, monospace; font-size: 19px; line-height: 1.5; white-space: pre; }
+.diff-back { margin-top: 16px; padding: 16px 0; border-radius: 14px; color: #cfdcec; font-size: 23px; background: #ffffff12; }
+
+.diff-row.annotation { background: #ffffff0a; }
+.diff-row.annotation .diff-text { color: #8fa5bd; font-style: italic; }

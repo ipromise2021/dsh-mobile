@@ -1,0 +1,6 @@
+.voice-root { display: flex; align-items: center; gap: 10px; }
+.voice-button { display: flex; align-items: center; justify-content: center; width: 72px; height: 72px; border-radius: 50%; color: #cfdcec; font-size: 30px; background: #ffffff14; }
+.voice-button.recording { color: #0a1520; background: #ff9f96; }
+.voice-button.disabled { opacity: .4; }
+.voice-hint { color: #8fa5bd; font-size: 20px; }
+.voice-error { position: absolute; bottom: 100%; left: 20px; right: 20px; margin-bottom: 8px; padding: 12px 16px; border-radius: 12px; color: #ffc4bf; font-size: 21px; background: #ef44442e; }
