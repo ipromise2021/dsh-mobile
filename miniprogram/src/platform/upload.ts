@@ -158,7 +158,7 @@ export async function pickAndUploadAttachments(): Promise<void> {
   let tapIndex: number
   try {
     const action = await Taro.showActionSheet({
-      itemList: ['选择照片', '上传文件'],
+      itemList: ['照片', '微信聊天文件'],
     })
     tapIndex = action.tapIndex
   } catch (err) {
