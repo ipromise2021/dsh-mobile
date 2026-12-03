@@ -2,6 +2,7 @@ import {useSyncExternalStore} from 'react'
 import {Button, Text, View} from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import {appStore} from '../../store/instance'
+import {usePageLayout} from '../../platform/page-layout'
 import './index.scss'
 
 const THEMES: {id: 'system' | 'light' | 'dark'; label: string}[] = [
@@ -19,6 +20,7 @@ const FONT_SCALES: {value: number; label: string}[] = [
 export default function SettingsPage() {
   const snapshot = useSyncExternalStore(appStore.subscribe, () => appStore.snapshot)
   const credential = appStore.credential
+  const layout = usePageLayout(snapshot.fontScale)
 
   const disconnectOnly = async () => {
     const result = await Taro.showModal({
@@ -39,7 +41,7 @@ export default function SettingsPage() {
     }
   }
 
-  return <View className={`settings-page theme-${snapshot.theme}`}>
+  return <View className={`settings-page theme-${snapshot.theme}`} style={layout}>
     <View className='settings-header'>
       <Button className='back-button' onClick={() => Taro.navigateBack()}>‹</Button>
       <Text className='settings-title'>设置</Text>

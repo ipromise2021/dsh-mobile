@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react'
-import {View} from '@tarojs/components'
+import {Button, View} from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import {appStore} from '../store/instance'
 import {buildPcm16Wav, recordingTooLong, toBase64} from '../domain/audio'
@@ -9,7 +9,6 @@ declare const wx: {
   getRecorderManager(): {
     start(options: Record<string, unknown>): void
     stop(): void
-    onStart(callback: () => void): void
     onStop(callback: (result: {tempFilePath: string; duration: number; fileSize: number}) => void): void
     onError(callback: (error: {errMsg?: string}) => void): void
     onFrameRecorded?(callback: (res: {frameBuffer: ArrayBuffer; isLastFrame: boolean}) => void): void
@@ -22,93 +21,88 @@ declare const wx: {
 
 const MAX_SECONDS = 120
 
-function bytesToBase64(bytes: Uint8Array): string {
-  return toBase64(bytes)
-}
-
 export default function VoiceInput({disabled}: {disabled: boolean}) {
   const [recording, setRecording] = useState(false)
   const [error, setError] = useState('')
   const managerRef = useRef<ReturnType<typeof wx.getRecorderManager> | null>(null)
-  const framesRef = useRef<Uint8Array[]>([])
-  const startedRef = useRef(false)
-  // 每次录音递增；回调只在仍是当前会话时生效，避免旧回调重复转写。
-  const sessionRef = useRef(0)
+  const pressRef = useRef<object | null>(null)
+  const captureRef = useRef<{
+    sessionId: string | null; frames: Uint8Array[]; stopping: boolean; canceled: boolean
+  } | null>(null)
 
   useEffect(() => {
-    // RecorderManager 是单例：监听器只注册一次，通过 sessionRef 区分录音轮次。
     const manager = wx.getRecorderManager()
     managerRef.current = manager
     manager.onStop(result => {
-      const session = sessionRef.current
+      const capture = captureRef.current
+      if (!managerRef.current || !capture) return
+      captureRef.current = null
       setRecording(false)
-      startedRef.current = false
-      if (session === 0) return
-      sessionRef.current = session
-      const pcm = framesRef.current.length > 0
-        ? concatBytes(framesRef.current)
-        : null
-      framesRef.current = []
-      if (pcm && pcm.length > 0) {
-        submitPcm(session, pcm)
+      if (capture.canceled) return
+      if (recordingTooLong(result.duration / 1000, MAX_SECONDS)) {
+        setError('录音超过 120 秒，请分段输入')
         return
       }
-      // 无 PCM 帧时退回临时文件，但必须是裸 PCM 格式。
-      readTemporaryFile(session, result.tempFilePath, result.duration)
+      const isCurrent = () => managerRef.current !== null
+        && capture.sessionId === appStore.snapshot.selectedSessionId
+        && !appStore.snapshot.subagent
+      const submit = (pcm: Uint8Array) => {
+        if (!isCurrent()) return
+        if (pcm.byteLength === 0) { setError('录音为空，请重试'); return }
+        const wav = buildPcm16Wav(pcm, 16000, 1)
+        const {speechProviderId, speechLanguage} = appStore.snapshot
+        if (!appStore.transcribe(`voice-${Date.now()}`, toBase64(wav), speechProviderId, speechLanguage)) {
+          setError('当前无法转写，请重试')
+        }
+      }
+      const pcm = capture.frames.length > 0 ? concatBytes(capture.frames) : null
+      if (pcm && pcm.length > 0) {
+        submit(pcm)
+        return
+      }
+      wx.getFileSystemManager().readFile({
+        filePath: result.tempFilePath,
+        success: file => submit(new Uint8Array(file.data as ArrayBuffer)),
+        fail: () => { if (isCurrent()) setError('读取录音失败') },
+      })
     })
     manager.onFrameRecorded?.(result => {
-      if (!startedRef.current) return
-      framesRef.current.push(new Uint8Array(result.frameBuffer))
+      captureRef.current?.frames.push(new Uint8Array(result.frameBuffer))
     })
     manager.onError(() => {
+      if (!managerRef.current || !captureRef.current) return
+      captureRef.current = null
       setRecording(false)
-      startedRef.current = false
       setError('录音失败')
     })
+    return () => {
+      const capture = captureRef.current
+      managerRef.current = null
+      captureRef.current = null
+      pressRef.current = null
+      if (capture && !capture.stopping) manager.stop()
+    }
   }, [])
 
-  const submitPcm = (session: number, pcm: Uint8Array) => {
-    if (sessionRef.current !== session || !startedRef.current) return
-    const wav = buildPcm16Wav(pcm, 16000, 1)
-    const requestId = `voice-${Date.now()}`
-    if (!appStore.transcribe(requestId, bytesToBase64(wav),
-      appStore.snapshot.speechProviderId, appStore.snapshot.speechLanguage)) {
-      setError('连接已断开，无法转写')
-    }
-  }
-
-  const readTemporaryFile = (session: number, path: string, duration: number) => {
-    if (recordingTooLong(duration / 1000, MAX_SECONDS)) {
-      setError('录音超过 120 秒，请分段输入')
-      return
-    }
-    wx.getFileSystemManager().readFile({
-      filePath: path,
-      success: result => {
-        if (sessionRef.current !== session) return
-        // 记录的是裸 PCM；若平台实际给了容器格式，宿主会拒绝并提示，不会静默成功。
-        const pcm = new Uint8Array(result.data as ArrayBuffer)
-        submitPcm(session, pcm)
-      },
-      fail: () => setError('读取录音失败'),
-    })
-  }
-
   const begin = async () => {
-    if (disabled || recording || startedRef.current) return
+    if (disabled || pressRef.current || captureRef.current) return
+    const press = {}
+    const {selectedSessionId, connected} = appStore.snapshot
     setError('')
-    if (!appStore.snapshot.connected) { setError('连接已断开'); return }
+    if (!connected) { setError('连接已断开'); return }
+    pressRef.current = press
     try {
       await Taro.authorize({scope: 'scope.record'})
     } catch {
-      setError('未获得麦克风权限')
+      if (managerRef.current) setError('未获得麦克风权限')
+      if (pressRef.current === press) pressRef.current = null
       return
     }
-    sessionRef.current += 1
-    framesRef.current = []
-    startedRef.current = true
+    if (pressRef.current !== press || !managerRef.current) return
+    if (appStore.snapshot.selectedSessionId !== selectedSessionId) return
+    captureRef.current = {sessionId: selectedSessionId, frames: [], stopping: false, canceled: false}
     setRecording(true)
-    managerRef.current?.start({
+    managerRef.current.start({
       duration: MAX_SECONDS * 1000,
       sampleRate: 16000,
       numberOfChannels: 1,
@@ -118,19 +112,23 @@ export default function VoiceInput({disabled}: {disabled: boolean}) {
     })
   }
 
-  const end = () => {
-    if (!recording) return
+  const end = (canceled: boolean) => {
+    pressRef.current = null
+    const capture = captureRef.current
+    if (!capture || capture.stopping) return
+    capture.stopping = true
+    capture.canceled = canceled
     setRecording(false)
     managerRef.current?.stop()
   }
 
   return <View className='voice-root'>
-    {/* 用触摸开始/结束实现按住说话：click 会在 touchend 之后触发，不能混用。 */}
-    <View className={`voice-button ${recording ? 'recording' : ''} ${disabled ? 'disabled' : ''}`}
-      onTouchStart={begin} onTouchEnd={end} onTouchCancel={end}>
-      {recording ? '● 松手转写' : '🎙'}
-    </View>
-    {appStore.snapshot.transcribing && <View className='voice-hint'>正在转写…</View>}
+    <Button className={`voice-button ${recording ? 'recording' : ''} ${disabled ? 'disabled' : ''}`}
+      aria-label={recording ? '松手转写' : '按住说话'} aria-disabled={disabled}
+      onTouchStart={begin} onTouchEnd={() => end(false)} onTouchCancel={() => end(true)}>
+      {recording ? '●' : '🎙'}
+    </Button>
+    {recording && <View className='voice-hint'>松手转写</View>}
     {error && <View className='voice-error' onClick={() => setError('')}>{error}</View>}
   </View>
 }

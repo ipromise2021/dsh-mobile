@@ -8,8 +8,12 @@ class SilentSocket implements SocketLike {
   onMessage?: (data: string) => void
   onClose?: (code: number) => void
   onError?: () => void
+  onSend?: (frame: Record<string, unknown>) => void
   sent: string[] = []
-  send(data: string) { this.sent.push(data) }
+  send(data: string) {
+    this.sent.push(data)
+    this.onSend?.(JSON.parse(data))
+  }
   close() {}
 }
 
@@ -191,6 +195,233 @@ describe('请求关联', () => {
     socket().onMessage?.(JSON.stringify({kind: 'history', requestId: first.requestId, sessionId: 's1',
       historyFormatVersion: 4, hasMore: true, nextBeforeSeq: 9, events: []}))
     expect(store.conversation.nextBeforeSeq).toBe(9)
+  })
+})
+
+describe('会话草稿', () => {
+  it('切换会话后恢复各自的草稿', () => {
+    const {store} = createStore()
+    store.selectSession('s1')
+    store.setDraft('会话一')
+    store.selectSession('s2')
+    expect(store.snapshot.draft).toBe('')
+    store.setDraft('会话二')
+    store.selectSession('s1')
+    expect(store.snapshot.draft).toBe('会话一')
+    store.selectSession('s2')
+    expect(store.snapshot.draft).toBe('会话二')
+  })
+
+  it('发送回执只清除提交时的草稿版本，即使后来改回相同文本', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.selectSession('s1')
+    store.setDraft('第一条')
+    store.sendText('第一条')
+    const message = socket().sent.map(line => JSON.parse(line)).find(frame => frame.type === 'message')
+    store.setDraft('第二条')
+    store.setDraft('第一条')
+    socket().onMessage?.(JSON.stringify({kind: 'sent', requestId: message.requestId, sessionId: 's1'}))
+    expect(store.snapshot.draft).toBe('第一条')
+  })
+
+  it('其他会话的回执只清除原会话提交的草稿', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.selectSession('s1')
+    store.setDraft('第一条')
+    store.sendText('第一条')
+    const message = socket().sent.map(line => JSON.parse(line)).find(frame => frame.type === 'message')
+    store.selectSession('s2')
+    store.setDraft('第二条')
+    socket().onMessage?.(JSON.stringify({kind: 'sent', requestId: message.requestId, sessionId: 's1'}))
+    expect(store.snapshot.draft).toBe('第二条')
+    store.selectSession('s1')
+    expect(store.snapshot.draft).toBe('')
+  })
+
+  it('新建回执转移草稿且不夺回已经切换的会话', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.startNewSession()
+    store.setDraft('提交内容')
+    store.sendText('提交内容')
+    const create = socket().sent.map(line => JSON.parse(line)).find(frame => frame.type === 'session-create')
+    store.setDraft('下一条消息')
+    store.selectSession('s2')
+    store.setDraft('其他会话的内容')
+    socket().onMessage?.(JSON.stringify({
+      kind: 'session-created', requestId: create.requestId, sessionId: 's-new',
+    }))
+    expect(store.snapshot.selectedSessionId).toBe('s2')
+    expect(store.snapshot.draft).toBe('其他会话的内容')
+    const message = socket().sent.map(line => JSON.parse(line)).find(frame => frame.type === 'message')
+    expect(message).toMatchObject({sessionId: 's-new', text: '提交内容'})
+    socket().onMessage?.(JSON.stringify({
+      kind: 'sent', requestId: message.requestId, sessionId: 's-new',
+    }))
+    store.selectSession('s-new')
+    expect(store.snapshot.draft).toBe('下一条消息')
+  })
+
+  it('收到对应的新建错误后保留草稿并允许重试', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.setDraft('待提交')
+    store.sendText('待提交')
+    const requests = () => socket().sent.map(line => JSON.parse(line))
+      .filter(frame => frame.type === 'session-create')
+    const reply = (requestId: string) => socket().onMessage?.(JSON.stringify({
+      kind: 'error', requestType: 'session-create', requestId, message: '无法创建会话',
+    }))
+    reply('stale')
+    expect(store.sendText('待提交')).toBe(false)
+    reply(requests()[0].requestId)
+    expect(store.snapshot.draft).toBe('待提交')
+    expect(store.sendText('待提交')).toBe(true)
+    expect(requests()).toHaveLength(2)
+  })
+
+  it('发送回执消耗实际提交的附件，并保留新增附件和其他会话的附件', async () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    const reply = (frame: object) => socket().onMessage?.(JSON.stringify(frame))
+    socket().onSend = frame => {
+      if (frame.type === 'file-upload-open') {
+        reply({kind: 'file-upload-opened', requestId: frame.requestId, uploadId: frame.name, size: 0})
+      }
+      if (frame.type === 'file-upload-finish') {
+        reply({kind: 'file-upload-completed', requestId: frame.requestId,
+          receiptId: `receipt-${frame.uploadId}`, sha256: 'abc'})
+      }
+    }
+    const upload = (name: string) => store.uploadFile({
+      name, size: 0, sha256: 'abc', readChunk: async offset => ({offset, data: ''}),
+    })
+    store.selectSession('s1')
+    await upload('first.txt')
+    store.setDraft('发送附件')
+    store.sendText('发送附件')
+    const message = socket().sent.map(line => JSON.parse(line)).find(frame => frame.type === 'message')
+    expect(message.files).toEqual([{receiptId: 'receipt-first.txt'}])
+    await upload('second.txt')
+    store.selectSession('s2')
+    await upload('other.txt')
+    reply({kind: 'sent', requestId: message.requestId, sessionId: 's1'})
+    expect(store.snapshot.uploads.map(file => file.name)).toEqual(['other.txt'])
+    store.selectSession('s1')
+    expect(store.snapshot.uploads.map(file => file.name)).toEqual(['second.txt'])
+  })
+
+  it('发送超时后的无 ID 旧回执不会清空新版本的草稿', async () => {
+    vi.useFakeTimers()
+    try {
+      const {store, socket} = createStore()
+      store.connectStored()
+      hello(socket())
+      store.selectSession('s1')
+      store.setDraft('第一条')
+      store.sendText('第一条')
+      await vi.advanceTimersByTimeAsync(15_000)
+      store.setDraft('第二条')
+      store.sendText('第二条')
+      socket().onMessage?.(JSON.stringify({kind: 'sent', sessionId: 's1'}))
+      expect(store.snapshot.draft).toBe('第二条')
+      const messages = socket().sent.map(line => JSON.parse(line)).filter(frame => frame.type === 'message')
+      socket().onMessage?.(JSON.stringify({kind: 'sent', sessionId: 's1', requestId: messages[1].requestId}))
+      expect(store.snapshot.draft).toBe('')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('转写草稿关联', () => {
+  it('回填发起会话的最新草稿，即使已切到了另一个会话', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.selectSession('s1')
+    store.setDraft('原草稿')
+    expect(store.transcribe('record-1', 'd2F2')).toBe(true)
+    store.setDraft('最新草稿')
+    store.selectSession('s2')
+    store.setDraft('另一个草稿')
+    socket().onMessage?.(JSON.stringify({kind: 'speech-transcript', requestId: 'record-1', text: '转写文字'}))
+    expect(store.snapshot.draft).toBe('另一个草稿')
+    expect(store.snapshot.transcribing).toBe(false)
+    store.selectSession('s1')
+    expect(store.snapshot.draft).toBe('最新草稿\n转写文字')
+  })
+
+  it('忽略无 ID 的回包和已取消的迟到回包', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.selectSession('s1')
+    store.setDraft('草稿')
+    store.transcribe('record-1', 'd2F2')
+    socket().onMessage?.(JSON.stringify({kind: 'speech-transcript', text: '无 ID'}))
+    expect(store.snapshot.transcribing).toBe(true)
+    expect(store.snapshot.draft).toBe('草稿')
+    store.cancelTranscription('record-1')
+    socket().onMessage?.(JSON.stringify({kind: 'speech-transcript', requestId: 'record-1', text: '迟到结果'}))
+    expect(store.snapshot.transcribing).toBe(false)
+    expect(store.snapshot.draft).toBe('草稿')
+  })
+
+  it('只用对应的错误回执结束转写', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.transcribe('record-1', 'd2F2')
+    const reply = (requestId: string) => socket().onMessage?.(JSON.stringify({
+      kind: 'error', requestType: 'speech-transcribe', requestId, message: '识别失败',
+    }))
+    reply('stale')
+    expect(store.snapshot.transcribing).toBe(true)
+    expect(store.snapshot.error).toBeNull()
+    reply('record-1')
+    expect(store.snapshot.transcribing).toBe(false)
+    expect(store.snapshot.error).toBe('识别失败')
+  })
+
+  it('会话创建后转写跟随迁移的草稿', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.setDraft('提交内容')
+    store.transcribe('record-1', 'd2F2')
+    store.sendText('提交内容')
+    const create = socket().sent.map(line => JSON.parse(line)).find(frame => frame.type === 'session-create')
+    store.selectSession('s-other')
+    socket().onMessage?.(JSON.stringify({
+      kind: 'session-created', requestId: create.requestId, sessionId: 's-new',
+    }))
+    socket().onMessage?.(JSON.stringify({kind: 'speech-transcript', requestId: 'record-1', text: '转写文字'}))
+    expect(store.snapshot.draft).toBe('')
+    store.selectSession('s-new')
+    expect(store.snapshot.draft).toBe('提交内容\n转写文字')
+  })
+
+  it('显式开始新会话后丢弃之前未创建草稿的转写结果', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.transcribe('record-1', 'd2F2')
+    store.startNewSession()
+    store.setDraft('新草稿')
+    socket().onMessage?.(JSON.stringify({kind: 'speech-transcript', requestId: 'record-1', text: '迟到结果'}))
+    expect(store.snapshot.draft).toBe('新草稿')
+    expect(store.snapshot.transcribing).toBe(false)
+    expect(socket().sent.map(line => JSON.parse(line))).toContainEqual(
+      expect.objectContaining({type: 'speech-cancel', targetRequestId: 'record-1'}),
+    )
   })
 })
 
@@ -526,8 +757,9 @@ describe('阶段3 文件与改动', () => {
       requestId: summaryRequest.requestId, seq: 160,
       summary: {turn: 3, total: 2, files: [
         {path: 'a.ts', display: 'a.ts'}, {path: 'b.ts', display: 'b.ts'}]}}))
-    store.requestChangesDiff(160, 0)
+    store.requestChangesDiff(161, 0)
     const first = socket().sent.map(line => JSON.parse(line)).filter(f => f.type === 'workspace-changes-diff').at(-1)
+    expect(first).toMatchObject({seq: 160, index: 0})
     store.requestChangesDiff(160, 1)
     socket().onMessage?.(JSON.stringify({kind: 'workspace-changes-diff', requestId: first.requestId,
       seq: 160, index: 0, diff: {kind: 'text', path: 'stale.ts', hunks: []}}))
@@ -536,6 +768,69 @@ describe('阶段3 文件与改动', () => {
 })
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
+
+describe('下载协议', () => {
+  it('同步收到打开回执，再按无 requestId 的分块响应推进字节偏移', async () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.selectSession('s1')
+    const reply = (frame: object) => socket().onMessage?.(JSON.stringify(frame))
+    socket().onSend = frame => {
+      if (frame.type === 'file-download-open') {
+        reply({kind: 'file-download-opened', requestId: frame.requestId, transferId: 't1',
+          sessionId: 's1', name: 'a.txt', path: 'a.txt', size: 5, chunkBytes: 3})
+      }
+      if (frame.type === 'file-download-read' && frame.offset === 0) {
+        reply({kind: 'file-download-chunk', transferId: 't1', offset: 3, data: 'bad=', eof: false})
+        reply({kind: 'file-download-chunk', transferId: 't1', offset: 0, data: 'aGVs', eof: false})
+      }
+      if (frame.type === 'file-download-read' && frame.offset === 3) {
+        reply({kind: 'file-download-chunk', transferId: 'other', offset: 3, data: 'bad=', eof: true})
+        reply({kind: 'file-download-chunk', transferId: 't1', offset: 3, data: 'bG8=', eof: true,
+          sha256: '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824'})
+      }
+    }
+    const result = store.downloadFile('a.txt')
+    await flush()
+    const reads = socket().sent.map(line => JSON.parse(line)).filter(frame => frame.type === 'file-download-read')
+    expect(reads).toEqual([
+      {type: 'file-download-read', transferId: 't1', offset: 0},
+      {type: 'file-download-read', transferId: 't1', offset: 3},
+    ])
+    await expect(result).resolves.toEqual({kind: 'text', preview: 'hello'})
+  })
+
+  it.each([
+    {size: 0, digest: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      result: {kind: 'text', preview: ''}, cancel: false},
+    {size: 1, digest: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      result: null, cancel: true},
+    {size: 0, digest: '0'.repeat(64), result: null, cancel: true},
+  ])('零字节 EOF 仅在大小和摘要匹配时成功（声明大小=$size，取消=$cancel）', async row => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.selectSession('s1')
+    const reply = (frame: object) => socket().onMessage?.(JSON.stringify(frame))
+    socket().onSend = frame => {
+      if (frame.type === 'file-download-open') {
+        queueMicrotask(() => reply({kind: 'file-download-opened', requestId: frame.requestId,
+          transferId: 't1', sessionId: 's1', name: 'a.txt', path: 'a.txt', size: row.size, chunkBytes: 3}))
+      }
+      if (frame.type === 'file-download-read') {
+        reply({kind: 'file-download-chunk', transferId: 't1', offset: 0, data: '', eof: true, sha256: row.digest})
+      }
+    }
+    const result = store.downloadFile('a.txt')
+    const settled = vi.fn()
+    void result.then(settled)
+    await flush()
+    expect(settled).toHaveBeenCalledWith(row.result)
+    expect(socket().sent.map(line => JSON.parse(line)).some(frame =>
+      frame.type === 'file-download-cancel' && frame.transferId === 't1')).toBe(row.cancel)
+  })
+})
 
 describe('阶段3 上传状态机', () => {
   it('逐块推进并在 finish 校验摘要后才算完成', async () => {
@@ -876,6 +1171,76 @@ describe('阶段4 会话隔离与水位', () => {
   })
 })
 
+describe('子智能体会话地址', () => {
+  it('使用目录里的直接父子地址订阅、分页、查询任务、发送与停止', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    socket().onMessage?.(JSON.stringify({kind: 'hello', protocol: 3, authenticated: true,
+      capabilities: ['subagent-conversations-v1']}))
+    store.selectSession('lead')
+    const reply = (frame: object) => socket().onMessage?.(JSON.stringify(frame))
+    reply({kind: 'subagents', sessionId: 'lead', projectionState: 'ready', asOfSeq: 12,
+      subagentCatalog: [{id: 'child', name: '校对员', mode: 'continuable'}]})
+    const entry = store.snapshot.subagents[0]
+    expect(entry).toMatchObject({sessionId: 'child', parentSessionId: 'lead', resumable: true})
+    socket().sent.length = 0
+    expect(store.selectSubagent(entry)).toBe(true)
+    expect(store.snapshot.subagent?.sessionId).toBe('child')
+    const address = {sessionId: 'child', parentSessionId: 'lead', subagentMode: 'continuable'}
+    const frames = () => socket().sent.map(line => JSON.parse(line))
+    const history = frames().find(frame => frame.type === 'history')
+    expect(history).toMatchObject({type: 'history', ...address})
+    reply({kind: 'history', requestId: history.requestId, ...address,
+      historyFormatVersion: 4, hasMore: true, nextBeforeSeq: 7, events: []})
+    store.loadOlder()
+    store.requestTasks()
+    store.requestGoal()
+    expect(store.sendText('继续校对')).toBe(true)
+    store.stop()
+    expect(frames()).toEqual(expect.arrayContaining([
+      expect.objectContaining({type: 'subscribe', ...address}),
+      expect.objectContaining({type: 'history', beforeSeq: 7, ...address}),
+      expect.objectContaining({type: 'tasks', ...address}),
+      expect.objectContaining({type: 'goal', ...address}),
+      expect.objectContaining({type: 'message', text: '继续校对', ...address}),
+      expect.objectContaining({type: 'session-cancel', ...address}),
+    ]))
+    expect(frames().some(frame => ['models', 'permission-options', 'commands'].includes(frame.type))).toBe(false)
+    store.selectSession('lead')
+    expect(store.snapshot.subagent).toBeNull()
+    const lead = frames().filter(frame => frame.type === 'subscribe').at(-1)
+    expect(lead).toEqual({type: 'subscribe', sessionId: 'lead', assistantStream: true})
+  })
+
+  it.each(['one-shot', 'unknown'])('允许 %s 查看历史，拒绝发送、停止及不支持的会话写入', mode => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    socket().onMessage?.(JSON.stringify({kind: 'hello', protocol: 3, authenticated: true,
+      capabilities: ['subagent-conversations-v1']}))
+    store.selectSession('lead')
+    socket().onMessage?.(JSON.stringify({kind: 'subagents', sessionId: 'lead',
+      subagents: [{sessionId: 'child', mode}]}))
+    const entry = store.snapshot.subagents[0]
+    expect(typeof store.selectSubagent).toBe('function')
+    expect(store.selectSubagent({...entry, parentSessionId: 'other'})).toBe(false)
+    expect(store.selectSubagent(entry)).toBe(true)
+    const history = socket().sent.map(line => JSON.parse(line))
+      .filter(frame => frame.type === 'history').at(-1)
+    expect(history).toMatchObject({sessionId: 'child', parentSessionId: 'lead', subagentMode: mode})
+    socket().sent.length = 0
+    store.setDraft('草稿')
+    expect(store.sendText('草稿')).toBe(false)
+    store.stop()
+    expect(store.runCommand('/help')).toBe(false)
+    expect(store.selectModel('p', 'm', null)).toBe(false)
+    expect(store.listFiles()).toBe(false)
+    socket().onMessage?.(JSON.stringify({kind: 'question-requested', sessionId: 'child', rpcId: 'question', questions: []}))
+    expect(store.cancelQuestion('question')).toBe(false)
+    expect(store.snapshot.draft).toBe('草稿')
+    expect(socket().sent).toHaveLength(0)
+  })
+})
+
 describe('阶段4 写操作', () => {
   it('Goal 编辑携带 CAS 并重新拉取', () => {
     const {store, socket} = createStore()
@@ -917,23 +1282,75 @@ describe('阶段4 写操作', () => {
     expect(store.snapshot.schedules.conflict).toBe(true)
   })
 
-  it('没有定时任务能力时不发创建请求', () => {
+  it('没有定时任务能力时不发创建请求', async () => {
     const {store, socket} = createStore()
     store.connectStored()
     hello(socket())
     socket().sent.length = 0
-    expect(store.createSchedule({title: 'a', prompt: 'b', rule: 'FREQ=DAILY'})).toBeNull()
+    const result = await store.createSchedule({title: 'a', prompt: 'b', rule: 'FREQ=DAILY'})
+    expect(result).toBeTruthy()
     expect(socket().sent).toHaveLength(0)
   })
 
-  it('创建前校验草稿', () => {
+  it('创建前校验草稿', async () => {
     const {store, socket} = createStore()
     store.connectStored()
     socket().onMessage?.(JSON.stringify({kind: 'hello', protocol: 3, authenticated: true,
       capabilities: ['schedule-management-v2']}))
     socket().sent.length = 0
-    expect(store.createSchedule({title: '', prompt: 'b', rule: 'FREQ=DAILY'})).toBe('请填写任务名称')
+    const result = await store.createSchedule({title: '', prompt: 'b', rule: 'FREQ=DAILY'})
+    expect(result).toBe('请填写任务名称')
     expect(socket().sent).toHaveLength(0)
+  })
+
+  it('创建任务只在匹配的成功回执后完成并刷新列表', async () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    socket().onMessage?.(JSON.stringify({kind: 'hello', protocol: 3, authenticated: true,
+      capabilities: ['schedule-management-v2']}))
+    const result = Promise.resolve(store.createSchedule({title: '日报', prompt: '汇总', rule: 'FREQ=DAILY'}))
+    const settled = vi.fn()
+    void result.then(settled)
+    const frames = () => socket().sent.map(line => JSON.parse(line))
+    const request = frames().find(frame => frame.type === 'schedule-create')
+    socket().onMessage?.(JSON.stringify({kind: 'schedule-create', requestId: 'stale', id: 'task-old'}))
+    await flush()
+    expect(settled).not.toHaveBeenCalled()
+    expect(frames().some(frame => frame.type === 'schedule-list')).toBe(false)
+    socket().onMessage?.(JSON.stringify({kind: 'schedule-create', requestId: request.requestId, id: 'task-1'}))
+    await expect(result).resolves.toBeNull()
+    expect(frames().some(frame => frame.type === 'schedule-list')).toBe(true)
+  })
+
+  it('编辑冲突返回表单错误，并用原始版本号提交后重新拉取列表', async () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    socket().onMessage?.(JSON.stringify({kind: 'hello', protocol: 3, authenticated: true,
+      capabilities: ['schedule-management-v2']}))
+    store.requestSchedules()
+    const frames = () => socket().sent.map(line => JSON.parse(line))
+    const list = frames().find(frame => frame.type === 'schedule-list')
+    const revision = '2026-12-03T10:00:00.000Z'
+    socket().onMessage?.(JSON.stringify({kind: 'schedule-list', requestId: list.requestId,
+      items: [{id: 'task-1', title: '旧标题', updatedAt: revision}]}))
+    const result = store.editSchedule(store.snapshot.schedules.items[0], {title: '新标题'})
+    const request = frames().find(frame => frame.type === 'schedule-edit')
+    expect(request).toMatchObject({id: 'task-1', expectedUpdatedAt: revision, patch: {title: '新标题'}})
+    socket().onMessage?.(JSON.stringify({kind: 'schedule-edit', requestId: request.requestId,
+      id: 'task-1', code: 'schedule_conflict'}))
+    expect(await result).toBeTruthy()
+    expect(store.snapshot.schedules.conflict).toBe(true)
+    expect(frames().filter(frame => frame.type === 'schedule-list')).toHaveLength(2)
+  })
+
+  it('无法发送任务写入时立即返回表单错误', async () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    socket().onMessage?.(JSON.stringify({kind: 'hello', protocol: 3, authenticated: true,
+      capabilities: ['schedule-management-v2']}))
+    store.disconnect()
+    const result = await store.createSchedule({title: '日报', prompt: '汇总', rule: 'FREQ=DAILY'})
+    expect(result).toBeTruthy()
   })
 })
 

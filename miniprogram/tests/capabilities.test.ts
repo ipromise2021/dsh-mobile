@@ -26,6 +26,12 @@ describe('能力门控', () => {
     expect(capabilitiesFor(['bot-conversations']).bot).toBe(false)
   })
 
+  it('子会话可以独立于 Agent 团队启用', () => {
+    const capabilities = capabilitiesFor(['subagent-conversations-v1'])
+    expect(capabilities.subagents).toBe(true)
+    expect(capabilities.team).toBe(false)
+  })
+
   it('宿主版本解析', () => {
     expect(resolveHostVersion({dshVersion: '0.2.2-rc.5'})).toBe('0.2.2-rc.5')
     expect(resolveHostVersion({})).toBeNull()

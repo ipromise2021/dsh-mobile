@@ -25,9 +25,19 @@ function breadcrumbs(path: string): {label: string; path: string}[] {
 
 function DiffPanel({snapshot, actions}: {snapshot: AppSnapshot; actions: FileWorkspaceActions}) {
   const diff = snapshot.activeDiff
-  if (!diff) {
+  if (snapshot.diffLoading) {
     return <View className='diff-loading'>正在读取 diff…</View>
   }
+  if (snapshot.diffError) {
+    const index = snapshot.activeDiffIndex
+    return <View className='diff-state'>
+      <View className='diff-state-title'>读取改动失败</View>
+      <View className='diff-state-text'>{snapshot.diffError}</View>
+      {index !== null && <Button className='diff-back' onClick={() => actions.openDiff(index)}>重试</Button>}
+      <Button className='diff-back' onClick={actions.closeDiff}>返回文件清单</Button>
+    </View>
+  }
+  if (!diff) return null
   if (diff.kind === 'binary') {
     return <View className='diff-state'>
       <View className='diff-state-title'>二进制文件</View>
@@ -80,16 +90,17 @@ export default function FileWorkspace({snapshot, actions}: {
 }) {
   const crumbs = breadcrumbs(snapshot.filesPath)
   const changes = snapshot.changes
+  const diffOpen = snapshot.activeDiffIndex !== null
 
   return <View className='sheet-mask' onClick={actions.close}>
-    <View className='file-sheet' onClick={event => event.stopPropagation()}>
+    <View className='sheet-surface file-sheet' onClick={event => event.stopPropagation()}>
       <View className='sheet-handle' />
       <View className='file-sheet-head'>
-        <View className='sheet-title'>{snapshot.activeDiff ? '文件改动' : '工作区文件'}</View>
+        <View className='sheet-title'>{diffOpen ? '文件改动' : '工作区文件'}</View>
         <Button className='file-close' onClick={actions.close}>完成</Button>
       </View>
 
-      {snapshot.activeDiff
+      {diffOpen
         ? <ScrollView scrollY scrollX className='file-scroll'>
           <DiffPanel snapshot={snapshot} actions={actions} />
         </ScrollView>

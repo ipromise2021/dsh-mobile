@@ -8,19 +8,14 @@ export interface SessionConfigActions {
   close(): void
 }
 
-function currentModelId(snapshot: AppSnapshot): string | null {
-  return snapshot.model?.model ?? null
-}
-
 export default function SessionConfigSheet({
   snapshot, actions,
 }: {snapshot: AppSnapshot; actions: SessionConfigActions}) {
   const catalog = snapshot.modelCatalog
   const permissions = snapshot.permissions
-  const activeModel = currentModelId(snapshot)
 
   return <View className='sheet-mask' onClick={actions.close}>
-    <View className='config-sheet' onClick={event => event.stopPropagation()}>
+    <View className='sheet-surface config-sheet' onClick={event => event.stopPropagation()}>
       <View className='sheet-handle' />
       <View className='sheet-title'>会话配置</View>
       <ScrollView scrollY className='config-scroll'>
@@ -31,20 +26,24 @@ export default function SessionConfigSheet({
         {catalog?.groups.map(group =>
           <View key={group.id} className='config-group'>
             <View className='config-group-title'>{group.name}</View>
-            {group.models.map((model: ModelItem) =>
-              <View key={model.id} className={`config-option ${activeModel === model.id ? 'selected' : ''}`}
-                onClick={() => actions.selectModel(
-                  group.id, model.id, resolveReasoningEffort(model, snapshot.model?.reasoningEffort))}>
-                <View className='config-option-main'>
-                  <View className='config-option-label'>{model.name}</View>
-                  {model.reasoning
-                    ? <View className='config-option-detail'>
-                      思考等级：{model.reasoning.efforts.map(effort => effort.name).join(' / ')}
-                    </View>
-                    : null}
-                </View>
-                {activeModel === model.id && <Text className='check'>✓</Text>}
-              </View>)}
+            {group.models.map((model: ModelItem) => {
+              const selected = snapshot.model?.provider === group.id && snapshot.model.model === model.id
+              const effort = resolveReasoningEffort(model, snapshot.model?.reasoningEffort)
+              return <View key={model.id}>
+                <Button className={`config-option ${selected ? 'selected' : ''}`} disabled={!catalog.routable}
+                  onClick={() => actions.selectModel(group.id, model.id, effort)}>
+                  <Text className='config-option-label'>{model.name}</Text>
+                  {selected && <Text className='config-selected'>✓</Text>}
+                </Button>
+                {selected && model.reasoning && model.reasoning.efforts.length > 0 &&
+                  <View className='config-efforts' aria-label='思考等级'>
+                    {model.reasoning.efforts.map(option =>
+                      <Button key={option.id} disabled={!catalog.routable}
+                        className={`config-effort ${effort === option.id ? 'selected' : ''}`}
+                        onClick={() => actions.selectModel(group.id, model.id, option.id)}>{option.name}</Button>)}
+                  </View>}
+              </View>
+            })}
           </View>)}
 
         <View className='config-section-title'>权限</View>
@@ -57,7 +56,7 @@ export default function SessionConfigSheet({
               <View className='config-option-label'>{option.name}</View>
               {option.description ? <View className='config-option-detail'>{option.description}</View> : null}
             </View>
-            {permissions.currentValue === option.value && <Text className='check'>✓</Text>}
+            {permissions.currentValue === option.value && <Text className='config-selected'>✓</Text>}
           </View>)}
 
         {snapshot.presets && snapshot.presets.items.length > 0 &&

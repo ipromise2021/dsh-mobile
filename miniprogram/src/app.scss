@@ -2,7 +2,63 @@ page {
   background: #07182b;
   color: #f7f8fa;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --navigation-top: env(safe-area-inset-top, 0px);
+  --font-scale: 1;
+  --surface: #0a1520;
+  --panel: #112235;
+  --raised: #172a40;
+  --text: #e6eefb;
+  --muted: #afc1d7;
+  --subtle: #94a9c1;
+  --line: #ffffff1f;
+  --fill: #ffffff12;
+  --accent: #a9c8ff;
+  --danger: #ffb4ae;
+  --success: #6ee7b7;
+  --warning: #f7c37a;
+  --tool: #f7b243;
+  --reasoning: #c3b8ff;
 }
+
+.theme-light {
+  --surface: #f7f8fa;
+  --panel: #ffffff;
+  --raised: #f0f3f7;
+  --text: #101318;
+  --muted: #4a5260;
+  --subtle: #5c6675;
+  --line: #10131824;
+  --fill: #1013180d;
+  --accent: #174f9e;
+  --danger: #a82825;
+  --success: #136644;
+  --warning: #85420d;
+  --tool: #9a4f06;
+  --reasoning: #5b429c;
+}
+
 view, text, textarea, input, scroll-view, button { box-sizing: border-box; }
 button { margin: 0; padding: 0; line-height: inherit; background: none; border: 0; }
 button::after { border: 0; }
+
+.sheet-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-top: calc(var(--navigation-top) + 12px);
+  background: #02070e99;
+}
+.sheet-surface {
+  width: 100%;
+  max-width: 640PX;
+  max-height: 100%;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--panel);
+}
+.sheet-handle { flex: none; width: 72px; height: 8px; margin: 0 auto 16px; border-radius: 999px; background: var(--line); }
+.sheet-title { flex: 1; min-width: 0; font-size: calc(30px * var(--font-scale)); font-weight: 600; }
+.sheet-close { min-height: 88px; padding: 18px 24px; border-radius: 18px; color: var(--text); font-size: calc(26px * var(--font-scale)); background: var(--fill); }

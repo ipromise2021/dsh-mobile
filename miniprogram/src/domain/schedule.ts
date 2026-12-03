@@ -89,7 +89,7 @@ export function buildScheduleCreate(requestId: string, draft: ScheduleDraft) {
     requestId,
     title: draft.title.trim(),
     prompt: draft.prompt.trim(),
-    timing: {rule: draft.rule.trim()},
+    timing: {kind: 'rrule', rrule: draft.rule.trim()},
     ...(draft.targetSessionId ? {target: {kind: 'session', sessionId: draft.targetSessionId}} : {}),
   }
 }
@@ -141,7 +141,7 @@ export function schedulePatchFromDraft(
   if (title && title !== item.title) patch.title = title
   if (draft.prompt !== undefined && draft.prompt.trim()) patch.prompt = draft.prompt.trim()
   if (draft.rule !== undefined && draft.rule.trim() && draft.rule.trim() !== item.rule) {
-    patch.timing = {rule: draft.rule.trim()}
+    patch.timing = {kind: 'rrule', rrule: draft.rule.trim()}
   }
   return Object.keys(patch).length > 0 ? patch : null
 }
@@ -180,7 +180,8 @@ export function parseScheduleList(frame: unknown): ScheduleList {
       title: stringValue(entry.title) ?? id,
       status: stringValue(entry.status) ?? 'active',
       nextRunAt: typeof entry.nextRunAt === 'number' ? entry.nextRunAt : null,
-      rule: stringValue(entry.rule)
+      rule: stringValue(entry.rrule) ?? stringValue(entry.rule)
+        ?? stringValue(objectValue(entry.timing)?.rrule)
         ?? stringValue(objectValue(entry.timing)?.rule) ?? '',
       target: {
         kind: stringValue(target?.kind) ?? 'session',

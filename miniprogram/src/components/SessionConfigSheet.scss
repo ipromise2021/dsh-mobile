@@ -1,14 +1,19 @@
-.config-sheet { width: 100%; max-height: 82vh; padding: 18px 30px calc(env(safe-area-inset-bottom) + 26px); border-radius: 34px 34px 0 0; background: #0d2238; }
-.config-scroll { max-height: 58vh; }
-.config-section-title { margin: 22px 0 10px; color: #8fa5bd; font-size: 21px; letter-spacing: 2px; }
-.config-hint { color: #7f97b3; font-size: 22px; }
+.config-sheet { display: flex; flex-direction: column; gap: 14px; padding: 18px 28px calc(env(safe-area-inset-bottom) + 20px); border-radius: 34px 34px 0 0; }
+.config-sheet > .sheet-title { flex: none; }
+.config-scroll { flex: 0 1 auto; min-height: 0; max-height: 58vh; }
+.config-section-title { margin: 22px 0 10px; color: var(--muted); font-size: calc(21px * var(--font-scale)); letter-spacing: 2px; }
+.config-hint { color: var(--subtle); font-size: calc(22px * var(--font-scale)); }
 .config-group { margin-bottom: 8px; }
-.config-group-title { margin: 6px 0; color: #a9bcd4; font-size: 22px; }
-.config-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px; margin-bottom: 8px; border: 1px solid #ffffff1a; border-radius: 14px; background: #ffffff08; }
+.config-group-title { margin: 6px 0; color: var(--muted); font-size: calc(22px * var(--font-scale)); }
+.config-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 88px; padding: 18px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--fill); text-align: left; }
 .config-option.selected { border-color: #2e6be6aa; background: #2e6be620; }
 .config-option.broken { opacity: .6; }
 .config-option-main { flex: 1; min-width: 0; }
-.config-option-label { color: #e6eefb; font-size: 25px; }
-.config-option-detail { margin-top: 4px; color: #8fa5bd; font-size: 21px; }
-.config-option-detail.danger { color: #ffb4ae; }
-.config-note { margin: 20px 0 10px; color: #6d8bab; font-size: 20px; line-height: 1.6; }
+.config-option-label { color: var(--text); font-size: calc(25px * var(--font-scale)); }
+.config-option-detail { margin-top: 4px; color: var(--muted); font-size: calc(21px * var(--font-scale)); }
+.config-option-detail.danger { color: var(--danger); }
+.config-selected { color: var(--accent); }
+.config-efforts { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; }
+.config-effort { padding: 12px 18px; border-radius: 999px; color: var(--muted); font-size: calc(22px * var(--font-scale)); background: var(--fill); }
+.config-effort.selected { color: var(--accent); font-weight: 600; background: #2e6be623; }
+.config-note { margin: 20px 0 10px; color: var(--subtle); font-size: calc(20px * var(--font-scale)); line-height: 1.6; }

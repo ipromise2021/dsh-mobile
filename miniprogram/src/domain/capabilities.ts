@@ -3,6 +3,7 @@ import { objectValue, stringValue } from '../gateway/types'
 export interface CapabilitySet {
   queue: boolean
   team: boolean
+  subagents: boolean
   schedule: boolean
   plugins: boolean
   bot: boolean
@@ -16,6 +17,7 @@ export interface CapabilitySet {
 const REQUIRED: Record<keyof CapabilitySet, string> = {
   queue: 'queue-control',
   team: 'agent-team-v1',
+  subagents: 'subagent-conversations-v1',
   schedule: 'schedule-management-v2',
   plugins: 'plugin-management-v1',
   bot: 'bot-v1',

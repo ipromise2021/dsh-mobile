@@ -95,7 +95,7 @@ export default function UploadPicker({onClose}: {onClose: () => void}) {
   }
 
   return <View className='sheet-mask' onClick={onClose}>
-    <View className='upload-sheet' onClick={event => event.stopPropagation()}>
+    <View className='sheet-surface upload-sheet' onClick={event => event.stopPropagation()}>
       <View className='sheet-handle' />
       <View className='sheet-title'>添加文件</View>
       <ScrollView scrollY className='upload-list'>

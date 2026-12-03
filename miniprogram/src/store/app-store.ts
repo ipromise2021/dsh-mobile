@@ -37,17 +37,19 @@ import {
   type ScheduleDraft, type ScheduleItem, type ScheduleList,
 } from '../domain/schedule'
 import {
-  buildDownloadOpenRequest, buildFileListRequest, buildUploadChunkRequest,
+  buildDownloadOpenRequest, buildDownloadReadRequest, buildFileListRequest, buildUploadChunkRequest,
   buildUploadFinishRequest, buildUploadOpenRequest, parseFileEntries, type FileEntry,
 } from '../domain/files'
+import {sha256Hex} from '../domain/sha256'
 import {base64ToBytes, concatBytes, isTextLike, saveTempFile, TextDecoderLike} from '../platform/files'
-import { validateTranscript } from '../domain/audio'
+import { transcribeRequest, validateTranscript } from '../domain/audio'
 import type {
-  ApprovalRequest, GatewayFrame, JsonObject, QuestionRequest, SessionSummary,
+  ApprovalRequest, GatewayFrame, QuestionRequest, SessionSummary,
   StoredConnection, Workspace,
 } from '../gateway/types'
 
 interface UploadDraft {
+  id: symbol
   name: string
   size: number
   status: 'opening' | 'uploading' | 'committing' | 'ready' | 'error'
@@ -56,8 +58,21 @@ interface UploadDraft {
   error?: string
 }
 
-interface UploadWaiter {
+interface ComposerDraft {
+  text: string
+}
+
+interface PendingMessage {
+  requestId: string
+  sessionId: string
+  draft: ComposerDraft | undefined
+  receipts: string[]
+}
+
+interface FrameWaiter {
   kind: string
+  sessionId?: string
+  offset?: number
   resolve: (frame: GatewayFrame) => void
   reject: (error: Error) => void
 }
@@ -77,6 +92,7 @@ export interface AppSnapshot {
   error: string | null
   gatewayName: string | null
   running: boolean
+  sending: boolean
   pendingQuestions: QuestionRequest[]
   pendingApprovals: ApprovalRequest[]
   conversationRevision: number
@@ -96,6 +112,8 @@ export interface AppSnapshot {
   changes: ChangesSummary | null
   activeDiff: ParsedDiff | null
   activeDiffIndex: number | null
+  diffLoading: boolean
+  diffError: string | null
   transcribing: boolean
   speechAvailable: boolean
   speechProviderId?: string
@@ -107,6 +125,7 @@ export interface AppSnapshot {
   goal: Goal | null
   team: Team
   subagents: SubagentEntry[]
+  subagent: SubagentEntry | null
   capabilities: CapabilitySet
   hostVersion: string | null
   schedules: ScheduleList
@@ -130,7 +149,7 @@ export class AppStore {
   private connection: GatewayConnection
   private listeners = new Set<() => void>()
   private selectedSessionId: string | null = null
-  private draft = ''
+  private drafts = new Map<string | null, ComposerDraft>()
   private error: string | null = null
   private searchQuery = ''
   private searchResultIds: string[] = []
@@ -144,7 +163,7 @@ export class AppStore {
   private pendingQuestions: QuestionRequest[] = []
   private pendingApprovals: ApprovalRequest[] = []
   private conversationRevision = 0
-  private pendingCreate: {requestId: string; text: string; workspaceId?: string} | null = null
+  private pendingCreate: {requestId: string; text: string; draft: ComposerDraft | undefined} | null = null
   private modelCatalog: ModelCatalog | null = null
   private permissions: SessionPermissions | null = null
   private presets: PresetCatalog | null = null
@@ -153,37 +172,41 @@ export class AppStore {
   private files: FileEntry[] = []
   private filesPath = ''
   private changes: ChangesSummary | null = null
+  private changesSeq: number | null = null
+  private pendingChanges: {requestId: string; seq: number} | null = null
   private activeDiff: ParsedDiff | null = null
   private activeDiffIndex: number | null = null
   private pendingDiff: {requestId: string; seq: number; index: number} | null = null
+  private diffError: string | null = null
   private pendingFileListId: string | null = null
   private changesSeqRequested: number | null = null
   private pendingScheduleId: string | null = null
-  private transcribing = false
   private speechAvailable = false
   private speechProviderId: string | undefined
   private speechLanguage: string | undefined
   private speechMaxSeconds = 120
-  private pendingTranscriptId: string | null = null
-  private uploads: UploadDraft[] = []
+  private pendingTranscript: {requestId: string; sessionId: string | null} | null = null
+  private uploadsBySession = new Map<string, UploadDraft[]>()
   private tasksProjection: SessionTasksProjection = {seq: null, todos: []}
   private goalProjection: GoalProjection = {seq: null, goal: null}
   private teamProjection: TeamProjection = {
     seq: null, team: {enabled: false, leadSessionId: '', members: [], tasks: []},
   }
   private subagents: SubagentEntry[] = []
+  private subagent: SubagentEntry | null = null
   private capabilities: CapabilitySet = capabilitiesFor([])
   private rawCapabilities: string[] = []
   private pendingTeamId: string | null = null
   private hostVersion: string | null = null
   private schedules: ScheduleList = {items: [], hasMore: false, conflict: false}
   private plugins: PluginCatalog | null = null
-  private uploadRoundTrips = new Map<string, UploadWaiter>()
+  private frameWaiters = new Map<string, FrameWaiter>()
+  private downloadReads = new Map<string, FrameWaiter>()
   private preferences: import('../platform/preferences').Preferences = {theme: 'system', fontScale: 1}
   private systemIsDark = true
   private preferencesStore: import('../platform/preferences').PreferencesStore | null = null
-  private sendingRequestId: string | null = null
-  private sendingSessionId: string | null = null
+  private pendingMessage: PendingMessage | null = null
+  private timedOutMessages = new Set<string>()
   private sendTimer: ReturnType<typeof setTimeout> | null = null
   private searchTimer: ReturnType<typeof setTimeout> | null = null
   private snapshotCache: AppSnapshot | null = null
@@ -202,7 +225,21 @@ export class AppStore {
         options.credential = null
         options.clearCredential?.()
       },
-      onState: () => this.emit(),
+      onState: state => {
+        if (state !== 'connected') {
+          this.endSend()
+          this.timedOutMessages.clear()
+          this.pendingTranscript = null
+          const error = new Error('连接已断开')
+          for (const waiter of this.frameWaiters.values()) waiter.reject(error)
+          for (const waiter of this.downloadReads.values()) waiter.reject(error)
+          if (this.pendingDiff) {
+            this.pendingDiff = null
+            this.diffError = error.message
+          }
+        }
+        this.emit()
+      },
       onFrame: frame => this.handleFrame(frame),
     })
   }
@@ -219,10 +256,11 @@ export class AppStore {
         searchResultIds: this.searchResultIds,
         searchQuery: this.searchQuery,
         searchState: this.searchState,
-        draft: this.draft,
+        draft: this.drafts.get(this.selectedSessionId)?.text ?? '',
         error: this.error,
         gatewayName: this.options.credential?.gatewayName ?? null,
         running: this.conversation.running,
+        sending: this.pendingMessage !== null || this.pendingCreate !== null,
         pendingQuestions: this.pendingQuestions,
         pendingApprovals: this.pendingApprovals,
         conversationRevision: this.conversationRevision,
@@ -245,17 +283,20 @@ export class AppStore {
         changes: this.changes,
         activeDiff: this.activeDiff,
         activeDiffIndex: this.activeDiffIndex,
-        uploads: this.uploads,
+        diffLoading: this.pendingDiff !== null,
+        diffError: this.diffError,
+        uploads: this.selectedSessionId ? this.uploadsBySession.get(this.selectedSessionId) ?? [] : [],
         tasks: this.tasksProjection.todos,
         tasksSeq: this.tasksProjection.seq,
         goal: this.goalProjection.goal,
         team: this.teamProjection.team,
         subagents: this.subagents,
+        subagent: this.subagent,
         capabilities: this.capabilities,
         hostVersion: this.hostVersion,
         schedules: this.schedules,
         plugins: this.plugins,
-        transcribing: this.transcribing,
+        transcribing: this.pendingTranscript !== null,
         speechAvailable: this.speechAvailable,
         speechProviderId: this.speechProviderId,
         speechLanguage: this.speechLanguage,
@@ -357,14 +398,14 @@ export class AppStore {
     }
 
     if (kind === 'speech-transcript') {
-      const requestId = stringValue(frame.requestId)
-      if (this.pendingTranscriptId && requestId && requestId !== this.pendingTranscriptId) return
-      this.pendingTranscriptId = null
-      this.transcribing = false
+      const pending = this.pendingTranscript
+      if (!pending || frame.requestId !== pending.requestId) return
+      this.pendingTranscript = null
       const text = validateTranscript(frame)
-      // 转写只回填草稿，绝不自动发送。
-      if (text) this.draft = this.draft ? `${this.draft}
-${text}` : text
+      if (text) {
+        const draft = this.drafts.get(pending.sessionId)?.text
+        this.drafts.set(pending.sessionId, {text: draft ? `${draft}\n${text}` : text})
+      }
       this.emit()
       return
     }
@@ -378,7 +419,8 @@ ${text}` : text
       return
     }
 
-    if (kind === 'tasks-updated' && sessionId) {
+    if ((kind === 'tasks-updated' || kind === 'tasks') && sessionId) {
+      if (frame.parentSessionId !== undefined && frame.parentSessionId !== this.subagent?.parentSessionId) return
       this.applySessionProjections(sessionId, {
         todos: frame.todos,
         asOfSeq: typeof frame.asOfSeq === 'number' ? frame.asOfSeq : undefined,
@@ -387,7 +429,8 @@ ${text}` : text
       return
     }
 
-    if (kind === 'goal-updated' && sessionId) {
+    if ((kind === 'goal-updated' || kind === 'goal') && sessionId) {
+      if (frame.parentSessionId !== undefined && frame.parentSessionId !== this.subagent?.parentSessionId) return
       if (sessionId === this.selectedSessionId) {
         this.goalProjection = applyGoal(this.goalProjection, {
           seq: typeof frame.asOfSeq === 'number' ? frame.asOfSeq : null,
@@ -444,15 +487,18 @@ ${text}` : text
     }
 
     if (kind === 'schedule-create' || kind === 'schedule-edit' || kind === 'schedule-delete') {
-      const code = stringValue(frame.code) ?? stringValue(objectValue(frame.result)?.code)
-      if (code === 'schedule_conflict') {
-        // 冲突保留草稿并重新读取，让用户复核后再提交。
-        this.schedules = {...this.schedules, conflict: true}
-        this.requestSchedules()
-        this.emit()
+      const requestId = stringValue(frame.requestId)
+      const waiter = requestId ? this.frameWaiters.get(requestId) : undefined
+      if (waiter?.kind === kind) {
+        waiter.resolve(frame)
         return
       }
-      this.requestSchedules()
+      const code = stringValue(frame.code) ?? stringValue(objectValue(frame.result)?.code)
+      if (code === 'schedule_conflict' && (!requestId || requestId.startsWith('schedule-delete-'))) {
+        this.refreshScheduleConflict()
+      } else if (kind === 'schedule-delete' || frame.deleted === true) {
+        this.requestSchedules()
+      }
       return
     }
 
@@ -475,17 +521,18 @@ ${text}` : text
       return
     }
 
-    if (kind === 'file-download-opened' || kind === 'file-download-chunk') {
-      const requestId = stringValue(frame.requestId)
-      const waiter = requestId ? this.uploadRoundTrips.get(requestId) : undefined
-      if (waiter && waiter.kind === kind) waiter.resolve(frame)
+    if (kind === 'file-download-chunk' || kind === 'file-download-cancelled') {
+      const transferId = stringValue(frame.transferId)
+      const waiter = transferId ? this.downloadReads.get(transferId) : undefined
+      if (kind === 'file-download-cancelled') waiter?.reject(new Error('下载已取消'))
+      else if (waiter && waiter.offset === frame.offset) waiter.resolve(frame)
       return
     }
 
-    if (kind === 'file-upload-opened' || kind === 'file-upload-chunk-accepted'
+    if (kind === 'file-download-opened' || kind === 'file-upload-opened' || kind === 'file-upload-chunk-accepted'
       || kind === 'file-upload-completed') {
       const requestId = stringValue(frame.requestId)
-      const waiter = requestId ? this.uploadRoundTrips.get(requestId) : undefined
+      const waiter = requestId ? this.frameWaiters.get(requestId) : undefined
       if (waiter && waiter.kind === kind) waiter.resolve(frame)
       return
     }
@@ -501,21 +548,27 @@ ${text}` : text
     }
 
     if (kind === 'workspace-changes-summary') {
-      this.changes = parseChangesSummary(objectValue(frame.summary) ?? frame)
-      this.activeDiff = null
-      this.activeDiffIndex = null
+      const pending = this.pendingChanges
+      const requestId = stringValue(frame.requestId)
+      if (!pending || requestId !== pending.requestId || (sessionId && sessionId !== this.selectedSessionId)) return
+      const summary = objectValue(frame.summary) ?? frame
+      const seq = typeof frame.seq === 'number' ? frame.seq : pending.seq
+      if (seq !== this.changesSeq) this.resetDiff()
+      this.pendingChanges = null
+      this.changesSeq = seq
+      this.changes = parseChangesSummary(summary)
       this.emit()
       return
     }
 
     if (kind === 'workspace-changes-diff') {
       const requestId = stringValue(frame.requestId)
-      // 迟到回包（用户已切到别的文件）必须丢弃。
-      if (!this.pendingDiff || (requestId && requestId !== this.pendingDiff.requestId)) return
-      const {index} = this.pendingDiff
+      const pending = this.pendingDiff
+      if (!pending || requestId !== pending.requestId || (sessionId && sessionId !== this.selectedSessionId)
+        || (typeof frame.seq === 'number' && frame.seq !== pending.seq)
+        || (typeof frame.index === 'number' && frame.index !== pending.index)) return
       this.pendingDiff = null
       this.activeDiff = parseChangesDiff(objectValue(frame.diff) ?? frame)
-      this.activeDiffIndex = index
       this.emit()
       return
     }
@@ -597,39 +650,36 @@ ${text}` : text
     if (kind === 'session-created') {
       const createdId = stringValue(frame.sessionId)
       const requestId = stringValue(frame.requestId)
-      if (createdId && this.pendingCreate && requestId === this.pendingCreate.requestId) {
-        const {text} = this.pendingCreate
-        this.pendingCreate = null
-        this.selectedSessionId = createdId
-        this.conversation.selectSession(createdId)
-        this.openSession(createdId)
-        // 每条请求使用独立 ID，复用 create 的 ID 会破坏关联。
-        const messageId = createRequestId('msg')
-        this.beginSend(messageId, createdId)
-        this.connection.send(messageRequest({sessionId: createdId, text, requestId: messageId}))
-        this.emit()
+      const pending = this.pendingCreate
+      if (createdId && pending && requestId === pending.requestId) {
+        this.endSend()
+        const draft = this.drafts.get(null)
+        if (draft) this.drafts.set(createdId, draft)
+        this.drafts.delete(null)
+        if (this.pendingTranscript?.sessionId === null) this.pendingTranscript.sessionId = createdId
+        if (this.selectedSessionId === null) this.selectSession(createdId)
+        this.sendMessage(createdId, pending.text, pending.draft, [])
       }
       return
     }
 
     if (kind === 'sent') {
-      const sentSessionId = stringValue(frame.sessionId)
+      const pending = this.pendingMessage
       const requestId = stringValue(frame.requestId)
-      const sameSession = this.sendingSessionId === null || this.sendingSessionId === sentSessionId
-      // 兼容未回显 requestId 的网关，但会话必须匹配，避免其他会话清空当前草稿。
-      const matchesPending = sameSession && (requestId !== undefined
-        ? requestId === this.sendingRequestId
-        : this.sendingRequestId !== null)
-      if (sentSessionId && matchesPending) {
+      // 兼容旧网关无 requestId 的回执，仍须匹配发送中的会话。
+      if (pending && sessionId === pending.sessionId
+        && (requestId === pending.requestId
+          || (requestId === undefined && !this.timedOutMessages.has(sessionId)))) {
         this.endSend()
-        // 回执已随消息提交，清空待发送附件，避免下一条重复引用。
-        if (this.uploads.some(draft => draft.status === 'ready')) this.uploads = []
-        if (!this.selectedSessionId) {
-          this.selectedSessionId = sentSessionId
-          this.conversation.selectSession(sentSessionId)
-          this.openSession(sentSessionId)
+        if (pending.draft && this.drafts.get(pending.sessionId) === pending.draft) {
+          this.drafts.delete(pending.sessionId)
         }
-        this.draft = ''
+        if (pending.receipts.length > 0) {
+          const uploads = this.uploadsBySession.get(pending.sessionId) ?? []
+          const remaining = uploads.filter(upload =>
+            upload.receiptId === null || !pending.receipts.includes(upload.receiptId))
+          this.uploadsBySession.set(pending.sessionId, remaining)
+        }
         this.emit()
       }
       return
@@ -690,6 +740,17 @@ ${text}` : text
     if (kind === 'error') {
       const message = stringValue(frame.message)
       const requestType = stringValue(frame.requestType)
+      const requestId = stringValue(frame.requestId)
+      if (requestType === 'speech-transcribe') {
+        if (this.pendingTranscript && requestId === this.pendingTranscript.requestId) {
+          this.pendingTranscript = null
+          this.error = message ?? '语音转写失败'
+          this.emit()
+        }
+        return
+      }
+      if (requestType === 'speech-cancel') return
+      const waiter = requestId ? this.frameWaiters.get(requestId) : undefined
       if (requestType === 'search' && this.searchInFlight) {
         this.searchInFlight = false
         this.searchState = 'failed'
@@ -703,28 +764,54 @@ ${text}` : text
       }
       if (requestType === 'schedule-create' || requestType === 'schedule-edit'
         || requestType === 'schedule-delete') {
-        if (stringValue(frame.code) === 'schedule_conflict') {
-          // 冲突时保留用户草稿，并重新读取权威列表。
-          this.schedules = {...this.schedules, conflict: true}
-          this.requestSchedules()
+        if (waiter?.kind === requestType) {
+          waiter.resolve(frame)
+          return
         }
+        if (frame.code === 'schedule_conflict' && (!requestId || requestId.startsWith('schedule-delete-'))) {
+          this.refreshScheduleConflict()
+        }
+        if (requestId && !requestId.startsWith('schedule-delete-')) return
       }
       if (requestType === 'agent-team') this.pendingTeamId = null
-      if (requestType === 'message' || requestType === 'session-create') this.endSend()
-      const uploadRequestId = stringValue(frame.requestId)
-      const uploadWaiter = uploadRequestId ? this.uploadRoundTrips.get(uploadRequestId) : undefined
-      uploadWaiter?.reject(new Error(message ?? '上传失败'))
+      if (requestId && ((requestType === 'message' && requestId === this.pendingMessage?.requestId)
+        || (requestType === 'session-create' && requestId === this.pendingCreate?.requestId))) {
+        this.endSend()
+        this.emit()
+      }
+      if (requestType === 'workspace-changes-summary' && requestId === this.pendingChanges?.requestId) {
+        this.pendingChanges = null
+      }
+      if (requestType === 'workspace-changes-diff' && requestId === this.pendingDiff?.requestId) {
+        this.pendingDiff = null
+        this.diffError = message ?? '加载文件差异失败'
+        this.emit()
+        return
+      }
+      if (waiter && waiter.kind !== 'schedule-create' && waiter.kind !== 'schedule-edit') {
+        waiter.reject(new Error(message ?? '网关请求失败'))
+        return
+      }
+      if (requestType === 'file-download-read') {
+        const transferId = stringValue(frame.transferId)
+        // 旧网关读取失败时仅返回 sessionId，只有唯一匹配的请求可即时结束。
+        const candidates = transferId ? [this.downloadReads.get(transferId)].filter(Boolean)
+          : [...this.downloadReads.values()].filter(read => !sessionId || read.sessionId === sessionId)
+        if (candidates.length === 1) candidates[0]?.reject(new Error(message ?? '读取文件失败'))
+        return
+      }
+      if (requestType === 'file-download-cancel') return
       if (message) { this.error = message; this.emit() }
       return
     }
 
-    if (this.conversation.acceptFrame(frame)) {
+    if ((frame.parentSessionId === undefined || frame.parentSessionId === this.subagent?.parentSessionId)
+      && this.conversation.acceptFrame(frame)) {
       this.conversationRevision += 1
       // 收到改动声明后自动拉摘要，让「本轮改动」有真实数据。
       const changesSeq = this.conversation.latestChangesSeq
-      if (changesSeq !== null && changesSeq !== this.changesSeqRequested) {
+      if (changesSeq !== null && changesSeq !== this.changesSeqRequested && this.requestChanges(changesSeq)) {
         this.changesSeqRequested = changesSeq
-        this.requestChanges(changesSeq)
       }
       this.emit()
     }
@@ -736,7 +823,25 @@ ${text}` : text
   }
 
   selectSession(sessionId: string) {
-    if (this.selectedSessionId !== sessionId) this.resetSessionConfig()
+    this.activateSession(sessionId, null)
+  }
+
+  selectSubagent(entry: SubagentEntry): boolean {
+    if (!this.rawCapabilities.includes('subagent-conversations-v1')) return false
+    const known = this.subagents.find(subagent => subagent.sessionId === entry.sessionId
+      && subagent.parentSessionId === entry.parentSessionId)
+    if (!known?.parentSessionId?.trim() || known.parentSessionId !== this.selectedSessionId
+      || known.sessionId === known.parentSessionId || !['continuable', 'one-shot', 'unknown'].includes(known.mode)) return false
+    this.activateSession(known.sessionId, known)
+    return true
+  }
+
+  private activateSession(sessionId: string, subagent: SubagentEntry | null): void {
+    if (this.selectedSessionId !== sessionId || this.subagent !== subagent) {
+      this.resetSessionConfig()
+      this.conversation.selectSession(null)
+    }
+    this.subagent = subagent
     this.selectedSessionId = sessionId
     this.conversation.selectSession(sessionId)
     this.openSession(sessionId)
@@ -761,20 +866,23 @@ ${text}` : text
         goal: parseGoal({goal: snapshot}),
       })
     }
+    if ('subagentCatalog' in values) this.subagents = parseSubagents({sessionId, subagentCatalog: values.subagentCatalog})
   }
 
   requestTasks(): boolean {
     if (!this.selectedSessionId) return false
-    return this.connection.send({type: 'tasks', sessionId: this.selectedSessionId})
+    return this.sendConversationRequest({type: 'tasks', sessionId: this.selectedSessionId,
+      requestId: createRequestId('tasks')})
   }
 
   requestGoal(): boolean {
     if (!this.selectedSessionId) return false
-    return this.connection.send({type: 'goal', sessionId: this.selectedSessionId})
+    return this.sendConversationRequest({type: 'goal', sessionId: this.selectedSessionId,
+      requestId: createRequestId('goal')})
   }
 
   requestTeam(): boolean {
-    if (!this.selectedSessionId || !this.capabilities.team) return false
+    if (!this.selectedSessionId || this.subagent || !this.capabilities.team) return false
     const requestId = createRequestId('team')
     this.pendingTeamId = requestId
     return this.connection.send({type: 'agent-team', sessionId: this.selectedSessionId, requestId})
@@ -794,9 +902,15 @@ ${text}` : text
     return this.connection.send(buildScheduleList(requestId, undefined, 100, 0))
   }
 
+  private refreshScheduleConflict(): void {
+    this.schedules = {...this.schedules, conflict: true}
+    this.requestSchedules()
+    this.emit()
+  }
+
   editGoal(patch: {objective?: string; maxGoalRounds?: number | null}): boolean {
     const goal = this.goalProjection.goal
-    if (!goal || !this.selectedSessionId) return false
+    if (!goal || !this.selectedSessionId || this.subagent) return false
     // 无实际改动时不提交，避免制造无意义的 CAS 冲突。
     if (!goalEditChanged(goal, patch)) return false
     return this.connection.send(buildGoalEdit(this.selectedSessionId, goal, patch))
@@ -804,24 +918,47 @@ ${text}` : text
 
   goalAction(action: GoalAction): boolean {
     const goal = this.goalProjection.goal
-    if (!goal || !this.selectedSessionId) return false
+    if (!goal || !this.selectedSessionId || this.subagent) return false
     return this.connection.send(buildGoalAction(this.selectedSessionId, goal, action))
   }
 
-  createSchedule(draft: ScheduleDraft): string | null {
-    if (!this.capabilities.schedule) return null
+  async createSchedule(draft: ScheduleDraft): Promise<string | null> {
+    if (!this.capabilities.schedule) return '当前网关不支持定时任务'
     const invalid = validateScheduleDraft(draft)
     if (invalid) return invalid
     const requestId = createRequestId('schedule-create')
-    this.connection.send(buildScheduleCreate(requestId, draft))
-    return null
+    return this.saveSchedule('schedule-create', buildScheduleCreate(requestId, draft))
   }
 
-  editSchedule(item: ScheduleItem, draft: {title: string; prompt?: string; rule?: string}): string | null {
+  async editSchedule(item: ScheduleItem, draft: {title: string; prompt?: string; rule?: string}): Promise<string | null> {
+    if (!this.capabilities.schedule) return '当前网关不支持定时任务'
     const patch = schedulePatchFromDraft(item, draft)
     if (!patch) return '没有需要保存的修改'
-    this.connection.send(buildScheduleEditPayload(item, createRequestId('schedule-edit'), patch))
-    return null
+    const request = buildScheduleEditPayload(item, createRequestId('schedule-edit'), patch)
+    return this.saveSchedule('schedule-edit', request, item.id)
+  }
+
+  private async saveSchedule(
+    kind: 'schedule-create' | 'schedule-edit', request: {requestId: string}, expectedId?: string,
+  ): Promise<string | null> {
+    try {
+      const frame = await this.requestFrame(request, this.frameWaiters, request.requestId,
+        {kind}, '未收到定时任务保存回执，请刷新列表后重试')
+      const result = objectValue(frame.result) ?? frame
+      const code = stringValue(frame.code) ?? stringValue(result.code)
+      if (code === 'schedule_conflict') {
+        this.refreshScheduleConflict()
+        return '任务已被修改，请核对最新内容后重试'
+      }
+      const id = stringValue(result.id) ?? stringValue(frame.id)
+      if (frame.kind === 'error' || code || result.updated === false || !id || (expectedId && id !== expectedId)) {
+        return stringValue(frame.message) ?? stringValue(result.message) ?? code ?? '保存定时任务失败'
+      }
+      this.requestSchedules()
+      return null
+    } catch (error) {
+      return error instanceof Error ? error.message : '保存定时任务失败'
+    }
   }
 
   deleteSchedule(item: ScheduleItem): boolean {
@@ -854,9 +991,10 @@ ${text}` : text
     this.files = []
     this.filesPath = ''
     this.changes = null
-    this.activeDiff = null
-    this.activeDiffIndex = null
-    this.pendingDiff = null
+    this.changesSeq = null
+    this.pendingChanges = null
+    this.changesSeqRequested = null
+    this.resetDiff()
     this.pendingFileListId = null
     this.tasksProjection = {seq: null, todos: []}
     this.goalProjection = {seq: null, goal: null}
@@ -865,32 +1003,48 @@ ${text}` : text
   }
 
   private openSession(sessionId: string) {
-    this.connection.send(subscribeRequest(sessionId))
+    this.sendConversationRequest(subscribeRequest(sessionId))
     const requestId = createRequestId('history')
     this.conversation.historyRequestId = requestId
-    this.connection.send(historyRequest({sessionId, requestId}))
+    this.sendConversationRequest(historyRequest({sessionId, requestId}))
     this.requestSessionConfig()
+  }
+
+  private sendConversationRequest<T extends {sessionId?: string}>(request: T): boolean {
+    const target = this.subagent
+    if (target && target.sessionId === request.sessionId) {
+      return this.connection.send({...request, parentSessionId: target.parentSessionId, subagentMode: target.mode})
+    }
+    return this.connection.send(request)
+  }
+
+  private isReadOnlySubagent(sessionId: string | null): boolean {
+    return this.subagent !== null && this.subagent.sessionId === sessionId && !this.subagent.resumable
   }
 
   /** 首页「新建会话」：清空当前会话，首条指令只进入新建目标。 */
   startNewSession(): void {
     this.selectedSessionId = null
+    this.subagent = null
     this.conversation.selectSession(null)
-    this.pendingCreate = null
+    if (this.pendingCreate) this.endSend()
     this.resetSessionConfig()
-    this.draft = ''
-    this.emit()
+    this.drafts.delete(null)
+    if (this.pendingTranscript?.sessionId === null) this.cancelTranscription(this.pendingTranscript.requestId)
+    else this.emit()
   }
 
   /** 设置页确认清除：删除该主机凭证并停止自动重连。 */
   forgetHost(): void {
     this.userDisconnected = false
     this.endSend()
-    this.pendingCreate = null
+    this.drafts.clear()
+    this.uploadsBySession.clear()
     this.connection.close()
     this.options.credential = null
     this.options.clearCredential?.()
     this.selectedSessionId = null
+    this.subagent = null
     this.conversation.selectSession(null)
     this.state = {workspaces: [], sessions: [], archivedSessionIds: [], selectedWorkspaceId: null}
     this.pendingQuestions = []
@@ -912,7 +1066,7 @@ ${text}` : text
     this.conversation.loadingOlder = true
     const requestId = createRequestId('history')
     this.conversation.historyRequestId = requestId
-    this.connection.send(historyRequest({
+    this.sendConversationRequest(historyRequest({
       sessionId: this.selectedSessionId,
       requestId,
       beforeSeq: this.conversation.nextBeforeSeq ?? undefined,
@@ -922,87 +1076,85 @@ ${text}` : text
   }
 
   setDraft(text: string) {
-    this.draft = text
+    if ((this.drafts.get(this.selectedSessionId)?.text ?? '') === text) return
+    if (text) this.drafts.set(this.selectedSessionId, {text})
+    else this.drafts.delete(this.selectedSessionId)
     this.emit()
   }
 
   /** 已上传完成、尚未随消息发送的文件回执。 */
-  private readyReceipts(): string[] {
-    return this.uploads
+  private readyReceipts(sessionId: string): string[] {
+    return (this.uploadsBySession.get(sessionId) ?? [])
       .filter(draft => draft.status === 'ready' && draft.receiptId)
       .map(draft => draft.receiptId as string)
   }
 
   clearUploads(): void {
-    this.uploads = []
+    if (this.selectedSessionId) this.uploadsBySession.delete(this.selectedSessionId)
     this.emit()
   }
 
-  private beginSend(requestId: string, sessionId: string | null) {
-    this.sendingRequestId = requestId
-    this.sendingSessionId = sessionId
-    if (this.sendTimer) clearTimeout(this.sendTimer)
+  private startSendTimer(message: string) {
     // 回执可能丢失：超时后释放，让用户能重试而不是永久卡住。
     this.sendTimer = setTimeout(() => {
-      if (this.sendingRequestId === requestId) {
-        this.sendingRequestId = null
-        this.sendingSessionId = null
-        this.error = '未收到发送回执，请核对历史后重试'
-        this.emit()
-      }
+      // 连接恢复前，同会话无 ID 的回执已无法区分旧请求和重试。
+      if (this.pendingMessage) this.timedOutMessages.add(this.pendingMessage.sessionId)
+      this.endSend()
+      this.error = message
+      this.emit()
     }, 15_000)
   }
 
   private endSend() {
-    this.sendingRequestId = null
-    this.sendingSessionId = null
+    this.pendingMessage = null
+    this.pendingCreate = null
     if (this.sendTimer) { clearTimeout(this.sendTimer); this.sendTimer = null }
+  }
+
+  private sendMessage(sessionId: string, text: string, draft: ComposerDraft | undefined, receipts: string[]): boolean {
+    const requestId = createRequestId('msg')
+    this.pendingMessage = {requestId, sessionId, draft, receipts}
+    this.startSendTimer('未收到发送回执，请核对历史后重试')
+    const sent = this.sendConversationRequest(messageRequest({sessionId, text, requestId, receipts}))
+    return this.finishSendAttempt(sent)
+  }
+
+  private finishSendAttempt(sent: boolean): boolean {
+    if (!sent) {
+      this.endSend()
+      this.error = '发送失败，草稿已保留'
+    }
+    this.emit()
+    return sent
   }
 
   sendText(text: string): boolean {
     const trimmed = text.trim()
-    if (!trimmed) return false
+    if (!trimmed || this.isReadOnlySubagent(this.selectedSessionId)) return false
     if (this.connection.state !== 'connected') {
       this.error = '尚未连接网关，草稿已保留'
       this.emit()
       return false
     }
     // 同一请求在回执回来前不重复提交，避免重复入队。
-    if (this.sendingRequestId !== null || this.pendingCreate !== null) return false
-    const requestId = createRequestId('msg')
+    if (this.pendingMessage || this.pendingCreate) return false
+    const currentDraft = this.drafts.get(this.selectedSessionId)
+    const submitted = currentDraft?.text.trim() === trimmed ? currentDraft : undefined
     if (!this.selectedSessionId) {
-      this.pendingCreate = {
-        requestId: createRequestId('create'), text: trimmed,
-        workspaceId: this.selectedWorkspaceId ?? undefined,
-      }
-      const sent = this.connection.send(createSession(
-        this.selectedWorkspaceId ?? undefined, this.pendingCreate.requestId))
-      if (!sent) {
-        this.pendingCreate = null
-        this.error = '发送失败，草稿已保留'
-        this.emit()
-        return false
-      }
-      this.emit()
-      return true
+      const requestId = createRequestId('create')
+      this.pendingCreate = {requestId, text: trimmed, draft: submitted}
+      this.startSendTimer('未收到会话创建回执，请重试')
+      return this.finishSendAttempt(this.connection.send(createSession(
+        this.selectedWorkspaceId ?? undefined, requestId)))
     }
-    this.beginSend(requestId, this.selectedSessionId)
-    const receipts = this.readyReceipts()
-    const sent = this.connection.send(messageRequest({
-      sessionId: this.selectedSessionId, text: trimmed, requestId, receipts,
-    }))
-    if (!sent) {
-      this.endSend()
-      this.error = '发送失败，草稿已保留'
-      this.emit()
-      return false
-    }
-    return true
+    const receipts = this.subagent ? [] : this.readyReceipts(this.selectedSessionId)
+    return this.sendMessage(this.selectedSessionId, trimmed, submitted, receipts)
   }
 
   stop(): void {
-    if (!this.selectedSessionId) return
-    this.connection.send(sessionCancel(this.selectedSessionId))
+    if (!this.selectedSessionId || this.isReadOnlySubagent(this.selectedSessionId)) return
+    const request = sessionCancel(this.selectedSessionId)
+    this.sendConversationRequest(this.subagent ? {...request, requestId: createRequestId('stop')} : request)
   }
 
   applyPinnedOrder() {
@@ -1066,22 +1218,22 @@ ${text}` : text
 
   answerQuestion(rpcId: string, answers: QuestionAnswerInput[]): boolean {
     const request = this.pendingQuestions.find(item => item.rpcId === rpcId)
-    if (!request) return false
-    const sent = this.connection.send(questionAnswer({rpcId, sessionId: request.sessionId, answers}))
+    if (!request || this.isReadOnlySubagent(request.sessionId)) return false
+    const sent = this.sendConversationRequest(questionAnswer({rpcId, sessionId: request.sessionId, answers}))
     if (sent) this.error = null
     return sent
   }
 
   cancelQuestion(rpcId: string): boolean {
     const request = this.pendingQuestions.find(item => item.rpcId === rpcId)
-    if (!request) return false
-    return this.connection.send(questionCancel(rpcId, request.sessionId))
+    if (!request || this.isReadOnlySubagent(request.sessionId)) return false
+    return this.sendConversationRequest(questionCancel(rpcId, request.sessionId))
   }
 
   respondApproval(rpcId: string, outcome: 'allowed-once' | 'rejected'): boolean {
     const request = this.pendingApprovals.find(item => item.rpcId === rpcId)
-    if (!request) return false
-    return this.connection.send(approvalResponse({
+    if (!request || this.isReadOnlySubagent(request.sessionId)) return false
+    return this.sendConversationRequest(approvalResponse({
       rpcId, sessionId: request.sessionId, approvalId: request.approvalId, outcome,
     }))
   }
@@ -1114,21 +1266,23 @@ ${text}` : text
 
   /** 由平台层完成采样与 WAV 封装后调用；这里只负责请求与回填。 */
   transcribe(requestId: string, audioBase64: string, providerId?: string, language?: string): boolean {
-    if (!this.connection.send({
-      type: 'speech-transcribe', requestId, audioBase64,
-      ...(providerId ? {providerId} : {}), ...(language ? {language} : {}),
-    })) return false
-    this.pendingTranscriptId = requestId
-    this.transcribing = true
+    const id = requestId.trim()
+    if (!id || id.length > 128 || this.pendingTranscript) return false
+    this.pendingTranscript = {requestId: id, sessionId: this.selectedSessionId}
+    if (!this.connection.send(transcribeRequest({requestId: id, audioBase64, providerId, language}))) {
+      this.pendingTranscript = null
+      return false
+    }
     this.emit()
     return true
   }
 
   cancelTranscription(targetRequestId: string): void {
+    const id = targetRequestId.trim()
+    if (id !== this.pendingTranscript?.requestId) return
+    this.pendingTranscript = null
     this.connection.send({type: 'speech-cancel', requestId: createRequestId('cancel'),
-      targetRequestId})
-    this.transcribing = false
-    this.pendingTranscriptId = null
+      targetRequestId: id})
     this.emit()
   }
 
@@ -1137,17 +1291,27 @@ ${text}` : text
     return this.connection.send(frame)
   }
 
-  private awaitUpload(requestId: string, kind: string, timeoutMs = 30_000): Promise<JsonObject> {
+  private requestFrame(
+    request: object, waiters: Map<string, FrameWaiter>, key: string,
+    match: Pick<FrameWaiter, 'kind' | 'sessionId' | 'offset'>, timeoutMessage: string,
+  ): Promise<GatewayFrame> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.uploadRoundTrips.delete(requestId)
-        reject(new Error('上传超时'))
-      }, timeoutMs)
-      this.uploadRoundTrips.set(requestId, {
-        kind,
-        resolve: value => { clearTimeout(timer); this.uploadRoundTrips.delete(requestId); resolve(value) },
-        reject: error => { clearTimeout(timer); this.uploadRoundTrips.delete(requestId); reject(error) },
-      })
+      const waiter: FrameWaiter = {
+        ...match,
+        resolve: value => { finish(); resolve(value) },
+        reject: error => { finish(); reject(error) },
+      }
+      const finish = () => {
+        clearTimeout(timer)
+        waiters.delete(key)
+      }
+      const timer = setTimeout(() => waiter.reject(new Error(timeoutMessage)), 30_000)
+      waiters.set(key, waiter)
+      try {
+        if (!this.connection.send(request)) waiter.reject(new Error('连接已断开'))
+      } catch (error) {
+        waiter.reject(error instanceof Error ? error : new Error('发送请求失败'))
+      }
     })
   }
 
@@ -1162,29 +1326,26 @@ ${text}` : text
     readChunk: (offset: number, length: number) => Promise<{offset: number; data: string}>
   }): Promise<string> {
     if (!this.selectedSessionId) throw new Error('尚未选择会话')
+    if (this.subagent) throw new Error('子会话不支持上传文件')
     const sessionId = this.selectedSessionId
-    const index = this.uploads.length
-    this.uploads = [...this.uploads, {
-      name: input.name, size: input.size, status: 'opening', confirmedBytes: 0, receiptId: null,
-    }]
-    // 用下标更新，避免快照与内部对象引用脱钩后匹配失败。
+    const id = Symbol()
+    const draft: UploadDraft = {
+      id, name: input.name, size: input.size, status: 'opening', confirmedBytes: 0, receiptId: null,
+    }
+    this.uploadsBySession.set(sessionId, [...this.uploadsBySession.get(sessionId) ?? [], draft])
     const update = (patch: Partial<UploadDraft>) => {
-      const current = this.uploads[index]
-      if (!current) return
-      this.uploads = this.uploads.map((item, position) =>
-        position === index ? {...current, ...patch} : item)
-      this.emit()
+      const uploads = this.uploadsBySession.get(sessionId)
+      if (!uploads?.some(item => item.id === id)) return
+      this.uploadsBySession.set(sessionId, uploads.map(item => item.id === id ? {...item, ...patch} : item))
+      if (sessionId === this.selectedSessionId) this.emit()
     }
     this.emit()
 
     try {
       const openId = createRequestId('upload')
-      const openPromise = this.awaitUpload(openId, 'file-upload-opened')
-      if (!this.connection.send(
-        buildUploadOpenRequest(sessionId, input.name, input.size, input.sha256, openId))) {
-        throw new Error('连接已断开')
-      }
-      const opened = await openPromise
+      const opened = await this.requestFrame(
+        buildUploadOpenRequest(sessionId, input.name, input.size, input.sha256, openId),
+        this.frameWaiters, openId, {kind: 'file-upload-opened'}, '上传超时')
       const uploadId = stringValue(opened.uploadId)
       if (!uploadId) throw new Error('宿主未返回 uploadId')
       if (typeof opened.size === 'number' && opened.size !== input.size) {
@@ -1200,12 +1361,9 @@ ${text}` : text
         if (read.offset !== offset) throw new Error('分块读取偏移不一致')
         update({status: 'uploading', confirmedBytes: offset})
         const chunkId = createRequestId('chunk')
-        const chunkPromise = this.awaitUpload(chunkId, 'file-upload-chunk-accepted')
-        if (!this.connection.send(
-          buildUploadChunkRequest(uploadId, offset, read.data, chunkId))) {
-          throw new Error('连接已断开')
-        }
-        const accepted = await chunkPromise
+        const accepted = await this.requestFrame(
+          buildUploadChunkRequest(uploadId, offset, read.data, chunkId),
+          this.frameWaiters, chunkId, {kind: 'file-upload-chunk-accepted'}, '上传超时')
         const nextOffset = typeof accepted.nextOffset === 'number' ? accepted.nextOffset : null
         if (nextOffset !== offset + length) throw new Error('宿主确认的偏移不一致')
         offset = nextOffset
@@ -1213,11 +1371,8 @@ ${text}` : text
 
       update({status: 'committing', confirmedBytes: input.size})
       const finishId = createRequestId('finish')
-      const finishPromise = this.awaitUpload(finishId, 'file-upload-completed')
-      if (!this.connection.send(buildUploadFinishRequest(uploadId, finishId))) {
-        throw new Error('连接已断开')
-      }
-      const completed = await finishPromise
+      const completed = await this.requestFrame(buildUploadFinishRequest(uploadId, finishId),
+        this.frameWaiters, finishId, {kind: 'file-upload-completed'}, '上传超时')
       const receiptId = stringValue(completed.receiptId)
       const digest = stringValue(completed.sha256)
       if (!receiptId || (digest ?? '').toLowerCase() !== input.sha256.toLowerCase()) {
@@ -1232,25 +1387,40 @@ ${text}` : text
   }
 
   listFiles(path?: string): boolean {
-    if (!this.selectedSessionId) return false
+    if (!this.selectedSessionId || this.subagent) return false
     const requestId = createRequestId('files')
     this.pendingFileListId = requestId
     return this.connection.send(buildFileListRequest(this.selectedSessionId, path, requestId))
   }
 
   requestChanges(seq: number): boolean {
-    if (!this.selectedSessionId) return false
-    return this.connection.send(
-      buildChangesSummaryRequest(this.selectedSessionId, seq, createRequestId('changes')))
+    if (!this.selectedSessionId || this.subagent) return false
+    const requestId = createRequestId('changes')
+    this.pendingChanges = {requestId, seq}
+    const sent = this.connection.send(buildChangesSummaryRequest(this.selectedSessionId, seq, requestId))
+    if (!sent) this.pendingChanges = null
+    return sent
   }
 
-  requestChangesDiff(seq: number, index: number): boolean {
-    if (!this.selectedSessionId) return false
+  requestChangesDiff(_seq: number, index: number): boolean {
+    return this.openChangesDiff(index)
+  }
+
+  openChangesDiff(index: number): boolean {
+    const seq = this.changesSeq
+    if (!this.selectedSessionId || seq === null) return false
     if ((this.changes?.files ?? []).every(file => file.originalIndex !== index)) return false
     const requestId = createRequestId('diff')
+    this.resetDiff()
+    this.activeDiffIndex = index
     this.pendingDiff = {requestId, seq, index}
-    return this.connection.send(
-      buildChangesDiffRequest(this.selectedSessionId, seq, index, requestId))
+    const sent = this.connection.send(buildChangesDiffRequest(this.selectedSessionId, seq, index, requestId))
+    if (!sent) {
+      this.pendingDiff = null
+      this.diffError = '连接已断开'
+    }
+    this.emit()
+    return sent
   }
 
   /**
@@ -1258,40 +1428,56 @@ ${text}` : text
    * 文本类直接返回预览内容，避免让用户下载后才能看。
    */
   async downloadFile(path: string): Promise<{kind: 'saved'; path: string} | {kind: 'text'; preview: string} | null> {
-    if (!this.selectedSessionId) return null
+    if (!this.selectedSessionId || this.subagent) return null
     const sessionId = this.selectedSessionId
+    let transferId: string | undefined
     try {
       const openId = createRequestId('download')
-      if (!this.connection.send(buildDownloadOpenRequest(sessionId, path, openId))) {
-        throw new Error('连接已断开')
-      }
-      const opened = await this.awaitUpload(openId, 'file-download-opened', 30_000)
-      const transferId = stringValue(opened.transferId)
+      const opened = await this.requestFrame(buildDownloadOpenRequest(sessionId, path, openId),
+        this.frameWaiters, openId, {kind: 'file-download-opened'}, '打开下载超时')
+      transferId = stringValue(opened.transferId)
       if (!transferId) throw new Error('宿主未返回 transferId')
+      const {size, chunkBytes} = opened
+      if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0
+        || typeof chunkBytes !== 'number' || !Number.isSafeInteger(chunkBytes) || chunkBytes <= 0) {
+        throw new Error('宿主报告的文件大小无效')
+      }
 
       const chunks: Uint8Array[] = []
       let offset = 0
-      for (let guard = 0; guard < 4096; guard += 1) {
-        const readId = createRequestId('chunk')
-        const readPromise = this.awaitUpload(readId, 'file-download-chunk', 30_000)
-        if (!this.connection.send({type: 'file-download-read', transferId, offset, requestId: readId})) {
-          throw new Error('连接已断开')
-        }
-        const chunk = await readPromise
+      let expectedHash: string | undefined
+      while (true) {
+        const chunk = await this.requestFrame(buildDownloadReadRequest(transferId, offset),
+          this.downloadReads, transferId, {kind: 'file-download-chunk', sessionId, offset}, '下载超时')
         const data = stringValue(chunk.data)
-        if (!data) break
-        chunks.push(base64ToBytes(data))
-        offset = typeof chunk.nextOffset === 'number' ? chunk.nextOffset : offset + 1
-        if (chunk.eof === true) break
+        if (data === undefined || data.length % 4 !== 0 || /[^a-zA-Z0-9+/=]|=[^=]|={3}/.test(data)) {
+          throw new Error('文件分块编码无效')
+        }
+        const bytes = base64ToBytes(data)
+        offset += bytes.length
+        if (bytes.length > chunkBytes || offset > size || (chunk.eof !== true && bytes.length === 0)) {
+          throw new Error('下载文件大小与宿主报告不一致')
+        }
+        chunks.push(bytes)
+        if (chunk.eof === true) {
+          expectedHash = stringValue(chunk.sha256)?.toLowerCase()
+          break
+        }
       }
+      if (offset !== size) throw new Error('下载文件大小与宿主报告不一致')
       const merged = concatBytes(chunks)
-      const name = path.split('/').pop() ?? 'file.txt'
+      if (expectedHash !== sha256Hex(merged)) throw new Error('下载文件摘要校验失败')
+      transferId = undefined
+      const name = stringValue(opened.name) ?? path.split('/').pop() ?? 'file.txt'
       if (isTextLike(name)) {
         return {kind: 'text', preview: new TextDecoderLike().decode(merged).slice(0, 4000)}
       }
       const saved = await saveTempFile(name, merged)
       return {kind: 'saved', path: saved}
     } catch (error) {
+      if (transferId) {
+        try { this.connection.send({type: 'file-download-cancel', transferId}) } catch { /* 网关断开时会回收传输。 */ }
+      }
       this.error = error instanceof Error ? error.message : '下载失败'
       this.emit()
       return null
@@ -1299,10 +1485,15 @@ ${text}` : text
   }
 
   closeDiff(): void {
+    this.resetDiff()
+    this.emit()
+  }
+
+  private resetDiff(): void {
     this.activeDiff = null
     this.activeDiffIndex = null
     this.pendingDiff = null
-    this.emit()
+    this.diffError = null
   }
 
   resyncSession(sessionId: string): void {
@@ -1313,27 +1504,30 @@ ${text}` : text
   }
 
   renameSession(sessionId: string, title: string): boolean {
+    if (this.subagent?.sessionId === sessionId) return false
     const trimmed = title.trim()
     if (!trimmed) return false
     return this.connection.send(renameSession(sessionId, trimmed))
   }
 
   togglePinned(sessionId: string): boolean {
+    if (this.subagent?.sessionId === sessionId) return false
     const pinned = (this.state.pinnedSessionIds ?? []).includes(sessionId)
     return this.connection.send(setSessionPinned(sessionId, !pinned, createRequestId('pin')))
   }
 
   archiveSession(sessionId: string): boolean {
+    if (this.subagent?.sessionId === sessionId) return false
     return this.connection.send(archiveSession(sessionId))
   }
 
   selectModel(provider: string, model: string, reasoningEffort: string | null): boolean {
-    if (!this.selectedSessionId) return false
+    if (!this.selectedSessionId || this.subagent) return false
     return this.connection.send(selectModel(this.selectedSessionId, provider, model, reasoningEffort))
   }
 
   selectPermission(value: string): boolean {
-    if (!this.selectedSessionId) return false
+    if (!this.selectedSessionId || this.subagent) return false
     return this.connection.send(permissionRequest(this.selectedSessionId, value))
   }
 
@@ -1365,7 +1559,7 @@ ${text}` : text
   }
 
   requestSessionConfig(): void {
-    if (!this.selectedSessionId) return
+    if (!this.selectedSessionId || this.subagent) return
     this.connection.send(REQUESTS.permissionOptions(this.selectedSessionId))
     this.connection.send(REQUESTS.models(this.selectedSessionId))
     this.connection.send(commandsRequest(this.selectedSessionId, 'zh-CN'))
@@ -1373,7 +1567,7 @@ ${text}` : text
 
   /** Host 命令必须走 command-execute，不能塞进 message。 */
   runCommand(line: string): boolean {
-    if (!this.selectedSessionId || !line.startsWith('/')) return false
+    if (!this.selectedSessionId || this.subagent || !line.startsWith('/')) return false
     return this.connection.send(commandExecute(this.selectedSessionId, line))
   }
 

@@ -1,6 +1,5 @@
-import {useState} from 'react'
-import {Button, ScrollView, Text, View} from '@tarojs/components'
-import type {TrajectoryGroup, TrajectorySummary} from '../domain/trajectory'
+import {Button, Text, View} from '@tarojs/components'
+import type {TrajectoryGroup, TrajectoryNode, TrajectorySummary} from '../domain/trajectory'
 import './TrajectoryView.scss'
 
 const KIND_LABEL: Record<string, string> = {
@@ -25,10 +24,8 @@ export default function TrajectoryView({
 }: {
   groups: TrajectoryGroup[]
   summary: TrajectorySummary | null
-  onSelectNode: (itemId: string) => void
+  onSelectNode: (node: TrajectoryNode) => void
 }) {
-  const [expanded, setExpanded] = useState<string | null>(null)
-
   if (groups.length === 0) {
     return <View className='trajectory-empty'>
       <View className='trajectory-empty-title'>暂无执行轨迹</View>
@@ -55,27 +52,22 @@ export default function TrajectoryView({
           <Text className='group-range'>{formatClock(group.startedAt)} → {formatClock(group.endedAt)}</Text>
         </View>
         {group.nodes.map((node, nodeIndex) =>
-          <View key={node.id} className={`trajectory-node ${node.isError ? 'error' : ''}`}
-            onClick={() => setExpanded(expanded === node.id ? null : node.id)}>
+          <View key={node.id} className={`trajectory-node ${node.isError ? 'error' : ''}`}>
             <View className='node-rail'>
               <View className={`node-dot kind-${node.kind}`} />
               {nodeIndex < group.nodes.length - 1 && <View className='node-line' />}
             </View>
-            <View className='node-body'>
+            <Button className='node-body' onClick={() => onSelectNode(node)} aria-label={`查看${node.title}详情`}>
               <View className='node-head'>
                 <Text className={`node-kind kind-${node.kind}`}>{KIND_LABEL[node.kind] ?? node.kind}</Text>
                 <Text className='node-title'>{node.title}</Text>
                 <Text className='node-time'>{formatClock(node.epochSeconds)}</Text>
+                <Text className='node-disclosure'>›</Text>
               </View>
               {node.text
-                ? <View className={`node-preview ${expanded === node.id ? 'expanded' : ''}`}>{node.text}</View>
+                ? <View className='node-preview'>{node.text}</View>
                 : null}
-              {expanded === node.id &&
-                <Button className='node-jump' onClick={event => {
-                  event.stopPropagation()
-                  onSelectNode(node.itemId)
-                }}>在对话中定位</Button>}
-            </View>
+            </Button>
           </View>)}
       </View>)}
   </View>

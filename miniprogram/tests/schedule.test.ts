@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildScheduleEdit, buildScheduleList, buildScheduleRun, buildScheduleView,
+  buildScheduleCreate, buildScheduleEdit, buildScheduleList, buildScheduleRun, buildScheduleView,
   canEditSchedule, describeRule, linkedSessionId, parseScheduleList, scheduleStatusLabel,
+  schedulePatchFromDraft,
 } from '../src/domain/schedule'
 
 describe('定时任务请求', () => {
@@ -22,6 +23,23 @@ describe('定时任务请求', () => {
     expect(buildScheduleEdit('r1', 'id1', null, null, true))
       .toEqual({type: 'schedule-edit', requestId: 'r1', id: 'id1', action: 'delete',
         expectedUpdatedAt: null})
+  })
+
+  it('创建使用网关的类型化 iCalendar 规则', () => {
+    const rule = 'DTSTART;TZID=Asia/Shanghai:20261203T090000\nRRULE:FREQ=DAILY'
+    expect(buildScheduleCreate('r1', {title: '日报', prompt: '汇总', rule}))
+      .toMatchObject({timing: {kind: 'rrule', rrule: rule}})
+  })
+
+  it('编辑读取并更新宿主返回的 iCalendar 规则', () => {
+    const oldRule = 'DTSTART;TZID=Asia/Shanghai:20261203T090000\nRRULE:FREQ=DAILY'
+    const newRule = 'DTSTART;TZID=Asia/Shanghai:20261203T100000\nRRULE:FREQ=WEEKLY'
+    const list = parseScheduleList({items: [{id: 'id1', kind: 'rrule', title: '报告', rrule: oldRule}]})
+    const item = list.items[0]
+    expect(item.rule).toBe(oldRule)
+    expect(schedulePatchFromDraft(item, {title: '报告', rule: oldRule})).toBeNull()
+    expect(schedulePatchFromDraft(item, {title: '报告', rule: newRule}))
+      .toEqual({timing: {kind: 'rrule', rrule: newRule}})
   })
 })
 

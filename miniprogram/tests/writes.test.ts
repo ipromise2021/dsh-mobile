@@ -61,7 +61,7 @@ describe('定时任务写操作', () => {
     expect(request.type).toBe('schedule-create')
     expect(request).toMatchObject({type: 'schedule-create', requestId: 'r1', title: '日报',
       prompt: '整理今天的改动'})
-    expect(request.timing).toEqual({rule: 'DTSTART:20261202T090000\nRRULE:FREQ=DAILY'})
+    expect(request.timing).toEqual({kind: 'rrule', rrule: 'DTSTART:20261202T090000\nRRULE:FREQ=DAILY'})
   })
 
   it('编辑用原 updatedAt 做 CAS，不覆盖为当前时间', () => {

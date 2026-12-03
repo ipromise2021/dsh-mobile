@@ -120,17 +120,18 @@ export interface SubagentEntry {
 
 export function parseSubagents(frame: unknown): SubagentEntry[] {
   const value = objectValue(frame) ?? {}
+  const parentSessionId = stringValue(value.sessionId)
   const items = arrayValue(value.subagents ?? value.items ?? value.subagentCatalog)
   return items.flatMap(entry => {
     const item = objectValue(entry)
-    const sessionId = stringValue(item?.sessionId)
+    const sessionId = stringValue(item?.sessionId) ?? stringValue(item?.id)
     if (!item || !sessionId) return []
     const mode = stringValue(item.mode) ?? 'unknown'
     return [{
       sessionId,
       name: stringValue(item.name) ?? sessionId,
       mode,
-      parentSessionId: stringValue(item.parentSessionId),
+      parentSessionId: parentSessionId ?? stringValue(item.parentSessionId),
       // 只有 continuable 才能继续对话与停止。
       resumable: mode === 'continuable',
     }]

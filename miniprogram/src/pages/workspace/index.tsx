@@ -1,7 +1,8 @@
-import {useEffect, useMemo, useState, useSyncExternalStore} from 'react'
+import {useMemo, useState, useSyncExternalStore} from 'react'
 import {Button, Input, ScrollView, Text, View} from '@tarojs/components'
 import Taro, {useDidShow} from '@tarojs/taro'
 import {appStore} from '../../store/instance'
+import {usePageLayout} from '../../platform/page-layout'
 import './index.scss'
 
 function relativeTime(updatedAt: number): string {
@@ -18,12 +19,9 @@ export default function WorkspacePage() {
   const snapshot = useSyncExternalStore(appStore.subscribe, () => appStore.snapshot)
   const [query, setQuery] = useState('')
   const [workspacePicker, setWorkspacePicker] = useState(false)
+  const layout = usePageLayout(snapshot.fontScale)
 
   useDidShow(() => { appStore.resume() })
-
-  useEffect(() => {
-    if (!snapshot.connected && appStore.credential) void appStore.connectStored()
-  }, [snapshot.connected])
 
   const sessions = useMemo(() => {
     if (snapshot.searchState === 'idle') return snapshot.sessions
@@ -42,16 +40,16 @@ export default function WorkspacePage() {
       : snapshot.connectionState === 'connecting' ? '连接中'
         : snapshot.connectionState === 'failed' ? '连接失败' : '未连接'
 
-  return <View className={`workspace-page theme-${snapshot.theme}`}
-    style={{fontSize: `${Math.round(28 * snapshot.fontScale)}px`}}>
+  return <View className={`workspace-page theme-${snapshot.theme}`} style={layout}>
     <View className='ocean-grid' /><View className='ocean-orb workspace-orb' />
+    <View className='ocean-whale' aria-hidden />
     <ScrollView scrollY className='workspace-scroll'>
       <View className='workspace-content'>
         <View className='workspace-header'>
           <View className='brand-row'>
             <View className='brand-name'>whaleness <Text>HARNESS</Text></View>
             <View className='header-actions'>
-              <Button className='icon-button' onClick={() => Taro.navigateTo({url: '/pages/settings/index'})}>⚙</Button>
+              <Button className='icon-button' aria-label='设置' onClick={() => Taro.navigateTo({url: '/pages/settings/index'})}>⚙</Button>
             </View>
           </View>
           <View className='host-pill'>
@@ -63,7 +61,6 @@ export default function WorkspacePage() {
 
         <View className='hero'>
           <View className='hero-title'>探索未至之境</View>
-          <View className='hero-subtitle'>DeepSeek Harness 预览版</View>
         </View>
 
         <View className='workspace-columns'>
@@ -116,7 +113,7 @@ export default function WorkspacePage() {
           </View>)}
 
         {!snapshot.connected && appStore.credential &&
-          <Button className='retry-button' onClick={() => appStore.resume()}>重新连接</Button>}
+          <Button className='retry-button' onClick={() => void appStore.connectStored()}>重新连接</Button>}
         {snapshot.error && <View className='inline-error' onClick={() => appStore.clearError()}>{snapshot.error}</View>}
         </View>
         </View>
@@ -124,19 +121,21 @@ export default function WorkspacePage() {
     </ScrollView>
 
     {workspacePicker && <View className='sheet-mask' onClick={() => setWorkspacePicker(false)}>
-      <View className='sheet' onClick={event => event.stopPropagation()}>
+      <View className='sheet sheet-surface' onClick={event => event.stopPropagation()}>
         <View className='sheet-handle' />
         <View className='sheet-title'>切换工作区</View>
-        {snapshot.workspaces.map(item => <View key={item.workspaceId}
-          className={`sheet-row ${item.workspaceId === snapshot.selectedWorkspaceId ? 'selected' : ''}`}
-          onClick={() => {appStore.selectWorkspace(item.workspaceId); setWorkspacePicker(false)}}>
-          <View>
-            <View className='sheet-row-title'>{item.title}</View>
-            <View className='sheet-row-detail'>{item.path}</View>
-          </View>
-          {item.workspaceId === snapshot.selectedWorkspaceId && <Text className='check'>✓</Text>}
-        </View>)}
-        {snapshot.workspaces.length === 0 && <View className='empty-state'>网关尚未返回工作区</View>}
+        <ScrollView scrollY className='workspace-picker-list'>
+          {snapshot.workspaces.map(item => <View key={item.workspaceId}
+            className={`sheet-row ${item.workspaceId === snapshot.selectedWorkspaceId ? 'selected' : ''}`}
+            onClick={() => {appStore.selectWorkspace(item.workspaceId); setWorkspacePicker(false)}}>
+            <View>
+              <View className='sheet-row-title'>{item.title}</View>
+              <View className='sheet-row-detail'>{item.path}</View>
+            </View>
+            {item.workspaceId === snapshot.selectedWorkspaceId && <Text className='check'>✓</Text>}
+          </View>)}
+          {snapshot.workspaces.length === 0 && <View className='empty-state'>网关尚未返回工作区</View>}
+        </ScrollView>
         <Button className='sheet-close' onClick={() => setWorkspacePicker(false)}>关闭</Button>
       </View>
     </View>}

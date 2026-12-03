@@ -73,7 +73,7 @@ export default function PairingPage() {
               <Button className='primary-button' onClick={scan}>扫码配对 <Text>↗</Text></Button>
               <Button className='secondary-button' onClick={() => setManual(true)}>手动输入配对信息</Button>
             </> : <>
-              <Input className='pairing-input' value={value} onInput={event => setValue(event.detail.value)}
+              <Input className='pairing-input' value={value} maxlength={-1} onInput={event => setValue(event.detail.value)}
                 placeholder='粘贴 Base64URL 配对信息' placeholderClass='placeholder' autoFocus />
               <Button className='primary-button' disabled={!value.trim()} onClick={() => pair(value)}>验证并连接</Button>
               <Button className='secondary-button' onClick={() => {setManual(false); setError('')}}>返回扫码</Button>

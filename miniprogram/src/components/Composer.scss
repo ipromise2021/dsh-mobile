@@ -1,29 +1,35 @@
-.composer { position: relative; padding: 20px 20px calc(env(safe-area-inset-bottom) + 16px); border-top: 1px solid #ffffff14; background: #0a1520f2; }
-.composer.focused { border-top-color: #2e6be666; }
-.composer-input { width: 100%; min-height: 76px; max-height: 320px; padding: 6px 4px 2px; color: #f2f6fc; font-size: 28px; line-height: 1.6; }
-.composer-placeholder { color: #6e839c; }
-.composer-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
-.composer-hint { display: flex; gap: 12px; }
-.permission-chip, .mode-chip { padding: 5px 14px; border-radius: 99px; color: #a5bad3; font-size: 20px; background: #ffffff10; }
-.send-button, .stop-button { display: flex; align-items: center; justify-content: center; width: 72px; height: 72px; border-radius: 50%; color: #8fa5bd; font-size: 34px; background: #ffffff14; }
-.send-button.active { color: white; background: #2e6be6; }
-.stop-button { color: #0a1520; background: #f2f6fc; }
-.composer-actions { display: flex; align-items: center; gap: 12px; }
-.queue-button { padding: 0 26px; height: 72px; border-radius: 999px; color: #cfdcec; font-size: 24px; background: #ffffff16; }
-.queue-button.active { color: white; background: #2e6be6; }
-.queue-button[disabled] { opacity: .45; }
-.slash-menu { max-height: 44vh; margin: -4px 0 10px; padding: 8px; overflow-y: auto; border: 1px solid #ffffff1a; border-radius: 18px; background: #122234f2; }
-.slash-group + .slash-group { margin-top: 6px; border-top: 1px solid #ffffff12; }
-.slash-group-title { padding: 8px 10px 4px; color: #7f97b3; font-size: 19px; letter-spacing: 2px; }
+.composer-dock { flex: none; width: 100%; max-width: 720PX; margin: 0 auto; padding: 8px 16px calc(env(safe-area-inset-bottom, 0px) + 12px); }
+.composer { position: relative; padding: 16px; border: 1px solid var(--line); border-radius: 28px; background: var(--panel); }
+.composer.focused { border-color: #2e6be699; }
+.composer-input { width: 100%; min-height: 66px; max-height: 240px; padding: 6px 4px 2px; color: var(--text); font-size: calc(28px * var(--font-scale)); line-height: 1.5; }
+.composer-placeholder { color: var(--subtle); }
+.composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+.composer-controls { display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px; }
+.composer-config { flex: 1; min-width: 0; padding: 6px 8px; color: var(--text); text-align: left; }
+.composer-model, .composer-permission { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-model { font-size: calc(22px * var(--font-scale)); font-weight: 600; }
+.composer-permission, .composer-status { color: var(--subtle); font-size: calc(19px * var(--font-scale)); }
+.composer-status { margin-top: 8px; }
+.composer-error { margin-bottom: 8px; padding: 12px 16px; border-radius: 14px; color: var(--danger); font-size: calc(22px * var(--font-scale)); background: var(--raised); text-align: left; }
+.composer-attach, .send-button, .stop-button, .queue-button { display: flex; flex: none; align-items: center; justify-content: center; min-width: 76px; min-height: 80px; border-radius: 999px; color: var(--text); background: var(--fill); }
+.composer-attach { font-size: calc(34px * var(--font-scale)); }
+.send-button { color: #fff; font-size: calc(34px * var(--font-scale)); background: #235fcf; }
+.stop-button { color: var(--danger); font-size: calc(22px * var(--font-scale)); }
+.composer-actions { display: flex; flex: none; align-items: center; gap: 6px; }
+.queue-button { padding: 0 14px; color: #fff; font-size: calc(22px * var(--font-scale)); background: #235fcf; }
+.composer-attach[disabled], .send-button[disabled], .queue-button[disabled] { color: var(--subtle); background: var(--fill); }
+.slash-menu { max-height: 44vh; margin: -4px 0 10px; padding: 8px; overflow-y: auto; border: 1px solid var(--line); border-radius: 18px; background: var(--raised); }
+.slash-group + .slash-group { margin-top: 6px; border-top: 1px solid var(--line); }
+.slash-group-title { padding: 8px 10px 4px; color: var(--subtle); font-size: calc(19px * var(--font-scale)); letter-spacing: 2px; }
 .slash-item { display: flex; align-items: center; gap: 12px; padding: 12px 10px; border-radius: 12px; }
-.slash-item:active { background: #ffffff12; }
+.slash-item:active { background: var(--fill); }
 .slash-item-main { flex: 1; min-width: 0; }
-.slash-item-name { color: #e6eefb; font-family: Menlo, monospace; font-size: 24px; }
-.slash-item-desc { margin-top: 3px; overflow: hidden; color: #8fa5bd; font-size: 20px; text-overflow: ellipsis; white-space: nowrap; }
-.slash-item-source { flex: none; padding: 2px 8px; border-radius: 5px; color: #8fa5bd; font-size: 17px; background: #ffffff12; }
-.slash-item-source.skill { color: #a99cf0; background: #7c6bd81f; }
+.slash-item-name { color: var(--text); font-family: Menlo, monospace; font-size: calc(24px * var(--font-scale)); }
+.slash-item-desc { margin-top: 3px; overflow: hidden; color: var(--muted); font-size: calc(20px * var(--font-scale)); text-overflow: ellipsis; white-space: nowrap; }
+.slash-item-source { flex: none; padding: 2px 8px; border-radius: 5px; color: var(--muted); font-size: calc(17px * var(--font-scale)); background: var(--fill); }
+.slash-item-source.skill { color: var(--reasoning); background: #7c6bd81f; }
 .attachment-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-.attachment-chip { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid #ffffff1f; border-radius: 12px; background: #ffffff0d; }
-.attachment-name { max-width: 320px; overflow: hidden; color: #dbe7f7; font-size: 20px; text-overflow: ellipsis; white-space: nowrap; }
-.attachment-size { color: #7f97b3; font-size: 18px; }
-.attachment-clear { padding: 8px 12px; color: #ffb4ae; font-size: 20px; }
+.attachment-chip { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--fill); }
+.attachment-name { max-width: 320px; overflow: hidden; color: var(--text); font-size: calc(20px * var(--font-scale)); text-overflow: ellipsis; white-space: nowrap; }
+.attachment-size { color: var(--subtle); font-size: calc(18px * var(--font-scale)); }
+.attachment-clear { padding: 8px 12px; color: var(--danger); font-size: calc(20px * var(--font-scale)); }

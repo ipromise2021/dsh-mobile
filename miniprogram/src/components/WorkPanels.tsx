@@ -4,7 +4,7 @@ import Taro from '@tarojs/taro'
 import type {AppSnapshot} from '../store/app-store'
 import {taskProgress} from '../domain/session-tasks'
 import {goalPhaseLabel} from '../domain/session-tasks'
-import {ownerDisplayName, taskStatusLabel, teamTasks, unassignedTasks} from '../domain/team'
+import {ownerDisplayName, taskStatusLabel, teamTasks, unassignedTasks, type SubagentEntry} from '../domain/team'
 import {canMutatePlugin} from '../domain/plugins'
 import type {GoalAction} from '../domain/session-tasks'
 import {canEditSchedule, type ScheduleDraft, type ScheduleItem} from '../domain/schedule'
@@ -16,9 +16,10 @@ export interface WorkActions {
   togglePlugin(name: string, enabled: boolean): void
   editGoal(patch: {objective?: string; maxGoalRounds?: number | null}): boolean
   goalAction(action: GoalAction): boolean
-  createSchedule(draft: ScheduleDraft): string | null
-  editSchedule(item: ScheduleItem, draft: {title: string; prompt?: string; rule?: string}): string | null
+  createSchedule(draft: ScheduleDraft): Promise<string | null>
+  editSchedule(item: ScheduleItem, draft: {title: string; prompt?: string; rule?: string}): Promise<string | null>
   deleteSchedule(item: ScheduleItem): boolean
+  openSubagent(entry: SubagentEntry): void
   close(): void
 }
 
@@ -98,18 +99,23 @@ function TaskPanel({snapshot, actions}: {snapshot: AppSnapshot; actions: WorkAct
   </View>
 }
 
-function TeamPanel({snapshot}: {snapshot: AppSnapshot}) {
+function TeamPanel({snapshot, actions}: {snapshot: AppSnapshot; actions: WorkActions}) {
   const team = snapshot.team
-  if (!team.enabled && team.members.length === 0) {
+  const [filter, setFilter] = useState<{memberId: string} | 'unassigned' | null>(null)
+  if (!team.enabled && team.members.length === 0 && snapshot.subagents.length === 0) {
     return <View className='empty-state'>
-      当前会话未启用 Agent 团队。请在电脑上的会话中让 Agent 组建团队。
+      {snapshot.capabilities.team ? '当前会话尚无 Agent 团队或子会话。' : '当前会话尚无子会话。'}
     </View>
   }
   const unassigned = unassignedTasks(team)
+  const selectedMember = typeof filter === 'object' && filter !== null
+    ? team.members.find(member => member.id === filter.memberId) : undefined
+  const visibleTasks = filter === 'unassigned' ? unassigned : selectedMember ? teamTasks(team, selectedMember.id) : team.tasks
   return <View className='panel-block'>
-    <View className='section-caption'>成员</View>
+    {team.members.length > 0 && <View className='section-caption'>成员</View>}
     {team.members.map(member =>
-      <View key={member.id} className='member-row'>
+      <Button key={member.id} className={`member-row member-select ${selectedMember?.id === member.id ? 'selected' : ''}`}
+        onClick={() => setFilter(selectedMember?.id === member.id ? null : {memberId: member.id})}>
         <View className='member-avatar'>{member.name.slice(0, 1)}</View>
         <View className='member-main'>
           <View className='member-name'>{member.name}</View>
@@ -117,40 +123,65 @@ function TeamPanel({snapshot}: {snapshot: AppSnapshot}) {
             {member.role === 'lead' ? '负责人' : '成员'} · {teamTasks(team, member.id).length} 项任务
           </View>
         </View>
-      </View>)}
+        {selectedMember?.id === member.id && <Text className='member-selected'>✓</Text>}
+      </Button>)}
 
-    <View className='section-caption'>共享任务 · {team.tasks.length}</View>
-    {team.tasks.map(task =>
-      <View key={task.id} className={`team-task status-${task.status}`}>
-        <View className='team-task-head'>
-          <Text className='team-task-subject'>{task.subject}</Text>
-          <Text className={`task-badge ${task.status}`}>{taskStatusLabel(task.status)}</Text>
-        </View>
-        <View className='team-task-meta'>
-          负责人：{ownerDisplayName(task, team.members) ?? '未分配'}
-          {task.ready ? ' · 可开始' : ''}
-          {task.blockedBy.length > 0 ? ` · 依赖 ${task.blockedBy.length} 项` : ''}
-        </View>
-      </View>)}
-    {unassigned.length > 0 &&
-      <View className='panel-note'>其中 {unassigned.length} 项尚未分配负责人。</View>}
+    {(team.enabled || team.tasks.length > 0) && <>
+      <View className='section-caption'>共享任务 · {visibleTasks.length}</View>
+      <View className='team-filters'>
+        <Button className={`team-filter ${!filter ? 'selected' : ''}`} onClick={() => setFilter(null)}>全部</Button>
+        {selectedMember && <Text className='team-filter selected'>{selectedMember.name}</Text>}
+        <Button className={`team-filter ${filter === 'unassigned' ? 'selected' : ''}`}
+          onClick={() => setFilter('unassigned')}>未分配</Button>
+      </View>
+      {visibleTasks.length === 0 && <View className='empty-state'>没有匹配的共享任务</View>}
+      {visibleTasks.map(task => {
+        const owner = task.ownerId
+          ? team.members.find(member => member.id === task.ownerId)
+          : team.members.find(member => (member.identityName ?? member.name) === task.ownerName)
+        const ownerName = ownerDisplayName(task, team.members) ?? '未分配'
+        return (
+          <View key={task.id} className={`team-task status-${task.status}`}>
+            <View className='team-task-head'>
+              <Text className='team-task-subject'>{task.subject}</Text>
+              <Text className={`task-badge ${task.status}`}>{taskStatusLabel(task.status)}</Text>
+            </View>
+            <View className='team-task-meta'>
+              {owner
+                ? <Button className='team-owner' onClick={() => setFilter({memberId: owner.id})}>负责人 {ownerName} ›</Button>
+                : <Text>负责人 {ownerName}</Text>}
+              {task.ready ? ' · 可开始' : ''}
+              {task.blockedBy.length > 0 ? ` · 依赖 ${task.blockedBy.length} 项` : ''}
+            </View>
+          </View>)
+      })}
+    </>}
 
     {snapshot.subagents.length > 0 &&
       <><View className='section-caption'>子会话 · {snapshot.subagents.length}</View>
-      {snapshot.subagents.map(entry =>
-        <View key={entry.sessionId} className='member-row'>
+      {snapshot.subagents.map(entry => {
+        const canOpen = Boolean(entry.parentSessionId) && entry.mode !== 'external'
+        return <Button key={entry.sessionId} className='member-row member-select' disabled={!canOpen}
+          onClick={() => actions.openSubagent(entry)}>
           <View className='member-avatar sub'>↳</View>
           <View className='member-main'>
             <View className='member-name'>{entry.name}</View>
             <View className='member-meta'>
-              {entry.resumable ? '可继续对话' : entry.mode === 'one-shot' ? '一次性' : '不可继续'}
+              {canOpen ? (entry.resumable ? '可继续对话' : '只读') : '此会话无法在手机上打开'}
             </View>
           </View>
-        </View>)}</>}
+          {canOpen && <Text className='member-selected'>›</Text>}
+        </Button>
+      })}</>}
   </View>
 }
 
-function SchedulePanel({snapshot, actions}: {snapshot: AppSnapshot; actions: WorkActions}) {
+function SchedulePanel({snapshot, actions, saving, setSaving}: {
+  snapshot: AppSnapshot
+  actions: WorkActions
+  saving: boolean
+  setSaving: (saving: boolean) => void
+}) {
   const {items, hasMore, conflict} = snapshot.schedules
   const [draft, setDraft] = useState<ScheduleDraft | null>(null)
   const [editingItem, setEditingItem] = useState<ScheduleItem | null>(null)
@@ -160,18 +191,19 @@ function SchedulePanel({snapshot, actions}: {snapshot: AppSnapshot; actions: Wor
     return <View className='empty-state'>当前网关未声明定时任务管理能力。</View>
   }
 
-  const submit = () => {
-    if (!draft) return
+  const submit = async () => {
+    if (!draft || saving) return
     setError('')
-    if (editingItem) {
-      const message = actions.editSchedule(editingItem, draft)
+    setSaving(true)
+    try {
+      const latest = editingItem && (items.find(item => item.id === editingItem.id) ?? editingItem)
+      const message = latest ? await actions.editSchedule(latest, draft) : await actions.createSchedule(draft)
       if (message) { setError(message); return }
-    } else {
-      const message = actions.createSchedule(draft)
-      if (message) { setError(message); return }
+      setDraft(null)
+      setEditingItem(null)
+    } finally {
+      setSaving(false)
     }
-    setDraft(null)
-    setEditingItem(null)
   }
 
   if (draft) {
@@ -179,29 +211,29 @@ function SchedulePanel({snapshot, actions}: {snapshot: AppSnapshot; actions: Wor
       <View className='section-caption'>{editingItem ? '编辑任务' : '新建任务'}</View>
       <View className='form-field'>
         <Text className='form-label'>任务名称</Text>
-        <Input className='form-input' value={draft.title} maxlength={120}
+        <Input className='form-input' value={draft.title} maxlength={120} disabled={saving}
           placeholder='例如：每日代码巡检'
           onInput={event => setDraft({...draft, title: event.detail.value})} />
       </View>
       <View className='form-field'>
         <Text className='form-label'>执行内容</Text>
-        <Textarea className='form-input area' value={draft.prompt} autoHeight maxlength={-1}
+        <Textarea className='form-input area' value={draft.prompt} autoHeight maxlength={-1} disabled={saving}
           placeholder='到点后发送给 Agent 的指令'
           onInput={event => setDraft({...draft, prompt: event.detail.value})} />
       </View>
       <View className='form-field'>
         <Text className='form-label'>重复规则（iCalendar RRULE）</Text>
-        <Textarea className='form-input area mono' value={draft.rule} autoHeight maxlength={-1}
-          placeholder='DTSTART;TZID=Asia/Shanghai:20261203T090000&#10;RRULE:FREQ=DAILY'
+        <Textarea className='form-input area mono' value={draft.rule} autoHeight maxlength={-1} disabled={saving}
+          placeholder={'DTSTART;TZID=Asia/Shanghai:20261203T090000\nRRULE:FREQ=DAILY'}
           onInput={event => setDraft({...draft, rule: event.detail.value})} />
         <Text className='form-hint'>必须包含 DTSTART 与 RRULE 两行。</Text>
       </View>
       {error && <View className='panel-warning' onClick={() => setError('')}>{error}</View>}
       <View className='goal-actions'>
-        <Button className='goal-button' onClick={() => { setDraft(null); setEditingItem(null); setError('') }}>
+        <Button className='goal-button' disabled={saving} onClick={() => { setDraft(null); setEditingItem(null); setError('') }}>
           取消
         </Button>
-        <Button className='goal-button primary' onClick={submit}>保存</Button>
+        <Button className='goal-button primary' loading={saving} disabled={saving} onClick={submit}>保存</Button>
       </View>
       <View className='panel-note'>保存后以宿主回执为准；若任务已被其他端修改，会提示冲突并保留你的输入。</View>
     </View>
@@ -292,20 +324,22 @@ export default function WorkPanels({tab, snapshot, actions}: {
   snapshot: AppSnapshot
   actions: WorkActions
 }) {
-  return <View className='sheet-mask' onClick={actions.close}>
-    <View className='work-sheet' onClick={event => event.stopPropagation()}>
+  const [scheduleSaving, setScheduleSaving] = useState(false)
+  return <View className='sheet-mask' onClick={() => { if (!scheduleSaving) actions.close() }}>
+    <View className='sheet-surface work-sheet' onClick={event => event.stopPropagation()}>
       <View className='sheet-handle' />
       <View className='work-head'>
         <View className='sheet-title'>
           {tab === 'tasks' ? '任务与目标' : tab === 'team' ? 'Agent 团队'
             : tab === 'schedule' ? '定时任务' : '插件'}
         </View>
-        <Button className='work-close' onClick={actions.close}>完成</Button>
+        <Button className='work-close' onClick={actions.close} disabled={scheduleSaving}>完成</Button>
       </View>
       <ScrollView scrollY className='work-scroll'>
         {tab === 'tasks' && <TaskPanel snapshot={snapshot} actions={actions} />}
-        {tab === 'team' && <TeamPanel snapshot={snapshot} />}
-        {tab === 'schedule' && <SchedulePanel snapshot={snapshot} actions={actions} />}
+        {tab === 'team' && <TeamPanel snapshot={snapshot} actions={actions} />}
+        {tab === 'schedule' && <SchedulePanel snapshot={snapshot} actions={actions}
+          saving={scheduleSaving} setSaving={setScheduleSaving} />}
         {tab === 'plugins' && <PluginPanel snapshot={snapshot} actions={actions} />}
       </ScrollView>
     </View>
