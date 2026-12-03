@@ -1367,3 +1367,126 @@ describe('定时任务冲突（error 帧）', () => {
     expect(socket().sent.map(line => JSON.parse(line)).some(f => f.type === 'schedule-list')).toBe(true)
   })
 })
+
+describe('界面增强所需状态能力', () => {
+  it('snapshot 暴露置顶列表并支持单个移除已上传附件', async () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.selectSession('s1')
+    socket().onMessage?.(JSON.stringify({kind: 'session-pins', pinnedSessionIds: ['s1']}))
+    expect(store.snapshot.pinnedSessionIds).toEqual(['s1'])
+
+    const uploadOne = store.uploadFile({
+      name: 'first.txt', size: 1, sha256: 'aaa',
+      readChunk: async offset => ({offset, data: 'MQ=='}),
+    })
+    const open1 = socket().sent.map(line => JSON.parse(line)).find(f => f.type === 'file-upload-open')
+    socket().onMessage?.(JSON.stringify({kind: 'file-upload-opened', requestId: open1.requestId,
+      uploadId: 'u1', size: 1}))
+    await flush()
+    const chunk1 = socket().sent.map(line => JSON.parse(line)).find(f => f.type === 'file-upload-chunk')
+    socket().onMessage?.(JSON.stringify({kind: 'file-upload-chunk-accepted',
+      requestId: chunk1.requestId, uploadId: 'u1', nextOffset: 1}))
+    await flush()
+    const fin1 = socket().sent.map(line => JSON.parse(line)).find(f => f.type === 'file-upload-finish')
+    socket().onMessage?.(JSON.stringify({kind: 'file-upload-completed', requestId: fin1.requestId,
+      uploadId: 'u1', receiptId: 'r1', sha256: 'aaa',
+      file: {attachmentId: 'a1', bytes: 1, name: 'first.txt'}}))
+    await uploadOne
+
+    const uploadTwo = store.uploadFile({
+      name: 'second.txt', size: 1, sha256: 'bbb',
+      readChunk: async offset => ({offset, data: 'Mg=='}),
+    })
+    const open2 = socket().sent.map(line => JSON.parse(line)).filter(f => f.type === 'file-upload-open').at(-1)
+    socket().onMessage?.(JSON.stringify({kind: 'file-upload-opened', requestId: open2.requestId,
+      uploadId: 'u2', size: 1}))
+    await flush()
+    const chunk2 = socket().sent.map(line => JSON.parse(line)).filter(f => f.type === 'file-upload-chunk').at(-1)
+    socket().onMessage?.(JSON.stringify({kind: 'file-upload-chunk-accepted',
+      requestId: chunk2.requestId, uploadId: 'u2', nextOffset: 1}))
+    await flush()
+    const fin2 = socket().sent.map(line => JSON.parse(line)).filter(f => f.type === 'file-upload-finish').at(-1)
+    socket().onMessage?.(JSON.stringify({kind: 'file-upload-completed', requestId: fin2.requestId,
+      uploadId: 'u2', receiptId: 'r2', sha256: 'bbb',
+      file: {attachmentId: 'a2', bytes: 1, name: 'second.txt'}}))
+    await uploadTwo
+
+    expect(store.snapshot.uploads.map(item => item.name)).toEqual(['first.txt', 'second.txt'])
+    store.removeUpload(0)
+    expect(store.snapshot.uploads.map(item => item.name)).toEqual(['second.txt'])
+  })
+
+  it('会话打开与运行结束时请求并更新消耗/上下文/缓存统计', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.selectSession('s1')
+    const sentTypes = socket().sent.map(line => JSON.parse(line).type)
+    expect(sentTypes).toContain('session-stats')
+    expect(sentTypes).toContain('context-usage')
+
+    socket().onMessage?.(JSON.stringify({
+      kind: 'session-stats',
+      sessionId: 's1',
+      sessionStats: {turns: 1, steps: 2, decodeMs: 1000, decodeTokens: 177},
+      tokenUsage: {totals: {inputTokens: 10, outputTokens: 90, cacheReadTokens: 9900}},
+      contextPressure: {projectedTokens: 19000, contextWindow: 100000},
+    }))
+    expect(store.snapshot.sessionStats).toEqual({
+      turns: 1,
+      steps: 2,
+      tokPerSec: 177,
+      cacheHitPercent: 99,
+      contextPercent: 19,
+      totalTokens: 100,
+    })
+
+    socket().sent.length = 0
+    socket().onMessage?.(JSON.stringify({kind: 'session-status', sessionId: 's1', running: true}))
+    socket().onMessage?.(JSON.stringify({kind: 'session-status', sessionId: 's1', running: false}))
+    expect(socket().sent.map(line => JSON.parse(line).type)).toContain('session-stats')
+
+    store.selectSession('s2')
+    expect(store.snapshot.sessionStats).toBeNull()
+  })
+
+  it('permission 与 select-model 回执保留已有选项与模型目录', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    hello(socket())
+    store.selectSession('s1')
+
+    socket().onMessage?.(JSON.stringify({
+      kind: 'permission-options',
+      sessionId: 's1',
+      sessionPermissions: {
+        currentValue: 'workspace-write',
+        options: [
+          {value: 'read-only', name: '只读'},
+          {value: 'workspace-write', name: '工作区写入'},
+          {value: 'danger-full-access', name: '完全权限'},
+        ],
+      },
+    }))
+    socket().onMessage?.(JSON.stringify({kind: 'permission', sessionId: 's1', set: 'danger-full-access'}))
+    expect(store.snapshot.permissions?.currentValue).toBe('danger-full-access')
+    expect(store.snapshot.permissions?.options).toHaveLength(3)
+
+    socket().onMessage?.(JSON.stringify({
+      kind: 'models',
+      sessionId: 's1',
+      routable: true,
+      current: {provider: 'ds', model: 'chat'},
+      groups: [{id: 'ds', name: 'DeepSeek', models: [{id: 'chat', name: 'Chat'}, {id: 'reasoner', name: 'Reasoner'}]}],
+    }))
+    socket().onMessage?.(JSON.stringify({
+      kind: 'select-model',
+      sessionId: 's1',
+      selected: {provider: 'ds', model: 'reasoner'},
+    }))
+    expect(store.snapshot.model).toEqual({provider: 'ds', model: 'reasoner', reasoningEffort: undefined})
+    expect(store.snapshot.modelCatalog?.groups).toHaveLength(1)
+  })
+})

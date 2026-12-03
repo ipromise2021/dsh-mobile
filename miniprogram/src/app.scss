@@ -1,64 +1,121 @@
 page {
-  background: #07182b;
-  color: #f7f8fa;
+  background: #071322;
+  color: #edf3fc;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
-  --navigation-top: env(safe-area-inset-top, 0px);
+  --navigation-top: env(safe-area-inset-top, 12PX);
+  --navigation-height: 32PX;
+  --capsule-right-gap: 16PX;
   --font-scale: 1;
-  --surface: #0a1520;
-  --panel: #112235;
-  --raised: #172a40;
-  --text: #e6eefb;
-  --muted: #afc1d7;
-  --subtle: #94a9c1;
-  --line: #ffffff1f;
-  --fill: #ffffff12;
-  --accent: #a9c8ff;
-  --danger: #ffb4ae;
-  --success: #6ee7b7;
+  --surface: #071322;
+  --surface-elevated: #0c1b30;
+  --panel: #102138;
+  --raised: #172c48;
+  --card: rgba(18, 37, 62, 0.84);
+  --text: #eef4fd;
+  --muted: #a6bad4;
+  --subtle: #7f97b4;
+  --line: rgba(191, 212, 255, 0.12);
+  --line-strong: rgba(191, 212, 255, 0.22);
+  --fill: rgba(191, 212, 255, 0.08);
+  --fill-hover: rgba(191, 212, 255, 0.14);
+  --primary: #3274f6;
+  --primary-soft: rgba(50, 116, 246, 0.18);
+  --accent: #91baff;
+  --danger: #ff9c96;
+  --danger-soft: rgba(239, 68, 68, 0.15);
+  --success: #45d49d;
+  --success-soft: rgba(69, 212, 157, 0.16);
   --warning: #f7c37a;
   --tool: #f7b243;
   --reasoning: #c3b8ff;
 }
 
+@media (prefers-color-scheme: light) {
+  page {
+    background: #f4f6fa;
+    color: #0f172a;
+  }
+}
+
 .theme-light {
-  --surface: #f7f8fa;
+  --surface: #f4f6fa;
+  --surface-elevated: #ffffff;
   --panel: #ffffff;
-  --raised: #f0f3f7;
-  --text: #101318;
-  --muted: #4a5260;
-  --subtle: #5c6675;
-  --line: #10131824;
-  --fill: #1013180d;
-  --accent: #174f9e;
-  --danger: #a82825;
-  --success: #136644;
-  --warning: #85420d;
-  --tool: #9a4f06;
-  --reasoning: #5b429c;
+  --raised: #edf1f7;
+  --card: #ffffff;
+  --text: #0f172a;
+  --muted: #475569;
+  --subtle: #64748b;
+  --line: rgba(15, 23, 42, 0.08);
+  --line-strong: rgba(15, 23, 42, 0.15);
+  --fill: rgba(15, 23, 42, 0.05);
+  --fill-hover: rgba(15, 23, 42, 0.09);
+  --primary: #2563eb;
+  --primary-soft: rgba(37, 99, 235, 0.1);
+  --accent: #1d4ed8;
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.09);
+  --success: #059669;
+  --success-soft: rgba(5, 150, 105, 0.1);
+  --warning: #b45309;
+  --tool: #b45309;
+  --reasoning: #6d28d9;
 }
 
 view, text, textarea, input, scroll-view, button { box-sizing: border-box; }
 button { margin: 0; padding: 0; line-height: inherit; background: none; border: 0; }
 button::after { border: 0; }
 
+.nav-circle-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--navigation-height);
+  height: var(--navigation-height);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--text);
+  background: var(--fill);
+}
+.nav-circle-button:active { background: var(--fill-hover); }
+
 .sheet-mask {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  z-index: 30;
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding-top: calc(var(--navigation-top) + 12px);
-  background: #02070e99;
+  padding-top: calc(var(--navigation-top) + var(--navigation-height) + 8PX);
+}
+.sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(2, 7, 14, 0.62);
 }
 .sheet-surface {
+  position: relative;
+  z-index: 1;
   width: 100%;
   max-width: 640PX;
   max-height: 100%;
   overflow: hidden;
   color: var(--text);
   background: var(--panel);
+  border-top: 1px solid var(--line-strong);
+  box-shadow: 0 -12px 48px rgba(0, 0, 0, 0.35);
 }
-.sheet-handle { flex: none; width: 72px; height: 8px; margin: 0 auto 16px; border-radius: 999px; background: var(--line); }
+.sheet-handle { flex: none; width: 72px; height: 8px; margin: 0 auto 14px; border-radius: 999px; background: var(--line-strong); }
+.sheet-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 16px; }
 .sheet-title { flex: 1; min-width: 0; font-size: calc(30px * var(--font-scale)); font-weight: 600; }
-.sheet-close { min-height: 88px; padding: 18px 24px; border-radius: 18px; color: var(--text); font-size: calc(26px * var(--font-scale)); background: var(--fill); }
+.sheet-close-pill {
+  flex: none;
+  padding: 10px 22px;
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: calc(23px * var(--font-scale));
+  font-weight: 500;
+  background: var(--primary-soft);
+}
+.sheet-close { min-height: 84px; padding: 16px 24px; border-radius: 18px; color: var(--text); font-size: calc(26px * var(--font-scale)); font-weight: 500; background: var(--fill); }

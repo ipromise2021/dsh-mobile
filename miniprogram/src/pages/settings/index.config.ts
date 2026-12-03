@@ -1,1 +1,4 @@
-export default definePageConfig({navigationStyle: 'custom', backgroundColor: '#07182b'})
+export default definePageConfig({
+  navigationStyle: 'custom',
+  backgroundColor: '@bgColor',
+})

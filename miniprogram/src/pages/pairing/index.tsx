@@ -3,6 +3,8 @@ import {Button, Input, ScrollView, Text, View} from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import {parsePairingPayload} from '../../gateway/pairing'
 import {appStore} from '../../store/instance'
+import {usePageLayout} from '../../platform/page-layout'
+import AppIcon from '../../components/AppIcon'
 import './index.scss'
 
 export default function PairingPage() {
@@ -11,6 +13,7 @@ export default function PairingPage() {
   const [value, setValue] = useState('')
   const [error, setError] = useState('')
   const [pairing, setPairing] = useState(false)
+  const layout = usePageLayout(snapshot.fontScale, snapshot.theme)
 
   useEffect(() => {
     if (snapshot.connected) Taro.reLaunch({url: '/pages/workspace/index'})
@@ -51,37 +54,47 @@ export default function PairingPage() {
     }
   }
 
-  return <View className='pairing-page'>
+  return <View className={`pairing-page theme-${snapshot.theme}`} style={layout}>
     <View className='ocean-grid' />
     <View className='ocean-orb orb-one' /><View className='ocean-orb orb-two' />
     <ScrollView scrollY className='pairing-scroll'>
       <View className='pairing-content'>
-        <View className='brand-mark'>W</View>
-        <View className='brand-name'>whaleness <Text>HARNESS</Text></View>
-        <View className='brand-caption'>DEEPSEEK 的移动工作空间</View>
+        <View className='brand-row'>
+          <View className='brand-mark'><AppIcon name='whale' className='brand-whale' /></View>
+          <View className='brand-text'>
+            <View className='brand-name'>随手鲸tap <Text className='brand-badge'>DSH</Text></View>
+            <View className='brand-caption'>DEEPSEEK HARNESS 随身控制端</View>
+          </View>
+        </View>
+
         <View className='hero'>
           <View className='eyebrow'>YOUR AGENT, WITHIN REACH</View>
-          <View className='hero-title'>探索未至之境</View>
-          <View className='hero-description'>连接你的 DeepSeek Harness，在小程序中继续每一次思考与创造。</View>
+          <View className='hero-title'>轻触即连你的电脑 Agent</View>
+          <View className='hero-description'>无需安装与中转，微信扫码直连本机网关，随时查看进度、追加指令与审批决策。</View>
         </View>
+
         <View className='glass-card pairing-card'>
           <View className='card-title'>连接个人电脑</View>
-          <View className='card-description'>在 DSH WebUI 的移动设备中开启网关并生成配对二维码。配对信息仅用于本次连接。</View>
+          <View className='card-description'>在 DSH WebUI 左侧「移动设备」开启常驻网关并生成配对二维码。</View>
           {pairing
             ? <View className='pairing-progress'><Text className='status-dot' /> 正在连接网关…</View>
             : !manual ? <>
-              <Button className='primary-button' onClick={scan}>扫码配对 <Text>↗</Text></Button>
+              <Button className='primary-button' onClick={scan}>
+                <Text>扫码配对</Text>
+                <AppIcon name='chevronRight' className='btn-icon' />
+              </Button>
               <Button className='secondary-button' onClick={() => setManual(true)}>手动输入配对信息</Button>
             </> : <>
-              <Input className='pairing-input' value={value} maxlength={-1} onInput={event => setValue(event.detail.value)}
+              <Input className='pairing-input' value={value} onInput={event => setValue(event.detail.value)}
                 placeholder='粘贴 Base64URL 配对信息' placeholderClass='placeholder' autoFocus />
               <Button className='primary-button' disabled={!value.trim()} onClick={() => pair(value)}>验证并连接</Button>
               <Button className='secondary-button' onClick={() => {setManual(false); setError('')}}>返回扫码</Button>
             </>}
           {error && <View className='error-message'>{error}</View>}
         </View>
+
         <View className='security-note'><Text className='status-dot' /> 无需中转服务器 · 凭证仅保存在本机</View>
-        <View className='pairing-footer'>WHALENESS · PERSONAL CLIENT</View>
+        <View className='pairing-footer'>随手鲸TAP · PERSONAL CLIENT</View>
       </View>
     </ScrollView>
   </View>

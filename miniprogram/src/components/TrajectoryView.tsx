@@ -1,5 +1,6 @@
 import {Button, Text, View} from '@tarojs/components'
 import type {TrajectoryGroup, TrajectoryNode, TrajectorySummary} from '../domain/trajectory'
+import AppIcon from './AppIcon'
 import './TrajectoryView.scss'
 
 const KIND_LABEL: Record<string, string> = {
@@ -62,7 +63,7 @@ export default function TrajectoryView({
                 <Text className={`node-kind kind-${node.kind}`}>{KIND_LABEL[node.kind] ?? node.kind}</Text>
                 <Text className='node-title'>{node.title}</Text>
                 <Text className='node-time'>{formatClock(node.epochSeconds)}</Text>
-                <Text className='node-disclosure'>›</Text>
+                <AppIcon name='chevronRight' className='node-disclosure-icon' />
               </View>
               {node.text
                 ? <View className='node-preview'>{node.text}</View>

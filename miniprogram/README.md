@@ -90,7 +90,7 @@ HOME="$PWD/.taro-home" pnpm run build:weapp
 ## 在微信开发者工具中运行
 
 1. 打开微信开发者工具，导入 `miniprogram/` 目录。
-2. AppID 使用测试号，或替换 `project.config.json` 中的 `appid`。
+2. AppID 已配置为 `wxc505631963ec253b`；如需换号，替换 `project.config.json` 中的 `appid`。游客 AppID（`touristappid`）只支持本地模拟器，不能真机预览或上传。
 3. 开发阶段可在「详情 → 本地设置」勾选“不校验合法域名”。
 4. 编译产物在 `dist/`。
 

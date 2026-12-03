@@ -130,4 +130,12 @@ describe('真实帧结构', () => {
     expect(parseModels({kind: 'select-model', selected: {provider: 'p', model: 'm'}}).current)
       .toEqual({provider: 'p', model: 'm', reasoningEffort: undefined})
   })
+
+  it('识别完全权限并保留展示名称回退', async () => {
+    const {isFullAccessPermission, permissionDisplayLabel} = await import('../src/domain/session-config')
+    expect(isFullAccessPermission('danger-full-access', '完全权限')).toBe(true)
+    expect(isFullAccessPermission('workspace-write', '工作区写入')).toBe(false)
+    expect(permissionDisplayLabel('danger-full-access', [])).toBe('完全权限')
+    expect(permissionDisplayLabel('workspace-write', [{value: 'workspace-write', name: '自动写入'}])).toBe('自动写入')
+  })
 })

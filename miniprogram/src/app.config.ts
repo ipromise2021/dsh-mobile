@@ -5,11 +5,13 @@ export default defineAppConfig({
     'pages/conversation/index',
     'pages/settings/index',
   ],
+  darkmode: true,
+  themeLocation: 'theme.json',
   resizable: true,
   window: {
     pageOrientation: 'auto',
     navigationStyle: 'custom',
-    backgroundColor: '#07182b',
-    backgroundTextStyle: 'light',
+    backgroundColor: '@bgColor',
+    backgroundTextStyle: '@bgTxtStyle',
   },
 })

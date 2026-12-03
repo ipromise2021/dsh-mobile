@@ -5,6 +5,7 @@ import {appStore} from '../store/instance'
 import {exceedsUploadLimit, MAX_UPLOAD_BYTES, presentSize, fileKind} from '../domain/files'
 import {toBase64} from '../domain/audio'
 import {sha256Hex} from '../domain/sha256'
+import BottomSheet from './BottomSheet'
 import './UploadPicker.scss'
 
 declare const wx: {
@@ -94,10 +95,11 @@ export default function UploadPicker({onClose}: {onClose: () => void}) {
     }
   }
 
-  return <View className='sheet-mask' onClick={onClose}>
-    <View className='sheet-surface upload-sheet' onClick={event => event.stopPropagation()}>
-      <View className='sheet-handle' />
-      <View className='sheet-title'>添加文件</View>
+  return <BottomSheet onClose={onClose} disabled={uploading} sheetClassName='upload-sheet'>
+      <View className='sheet-head'>
+        <View className='sheet-title'>添加文件</View>
+        <Button className='sheet-close-pill' disabled={uploading} onClick={onClose}>关闭</Button>
+      </View>
       <ScrollView scrollY className='upload-list'>
         {files.length === 0
           ? <View className='empty-state'>还没有选择文件</View>
@@ -121,6 +123,5 @@ export default function UploadPicker({onClose}: {onClose: () => void}) {
         <Button className='primary-action' disabled={files.length === 0 || uploading}
           onClick={upload}>{uploading ? '上传中…' : `上传 ${files.length} 个文件`}</Button>
       </View>
-    </View>
-  </View>
+  </BottomSheet>
 }

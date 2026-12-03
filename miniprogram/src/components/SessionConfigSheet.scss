@@ -7,13 +7,17 @@
 .config-group-title { margin: 6px 0; color: var(--muted); font-size: calc(22px * var(--font-scale)); }
 .config-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 88px; padding: 18px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--fill); text-align: left; }
 .config-option.selected { border-color: #2e6be6aa; background: #2e6be620; }
+.config-option.full-access { border-color: rgba(245, 158, 11, 0.42); background: rgba(245, 158, 11, 0.08); }
+.config-option.full-access.selected { border-color: rgba(224, 91, 82, 0.65); background: rgba(224, 91, 82, 0.14); }
 .config-option.broken { opacity: .6; }
 .config-option-main { flex: 1; min-width: 0; }
+.config-option-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .config-option-label { color: var(--text); font-size: calc(25px * var(--font-scale)); }
+.config-danger-badge { padding: 3px 10px; border-radius: 999px; color: var(--warning); font-size: calc(18px * var(--font-scale)); font-weight: 600; background: rgba(245, 158, 11, 0.16); }
 .config-option-detail { margin-top: 4px; color: var(--muted); font-size: calc(21px * var(--font-scale)); }
 .config-option-detail.danger { color: var(--danger); }
-.config-selected { color: var(--accent); }
+.config-selected-icon { width: 26px; height: 26px; color: var(--success); }
 .config-efforts { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; }
-.config-effort { padding: 12px 18px; border-radius: 999px; color: var(--muted); font-size: calc(22px * var(--font-scale)); background: var(--fill); }
-.config-effort.selected { color: var(--accent); font-weight: 600; background: #2e6be623; }
+.config-effort { padding: 12px 18px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: calc(22px * var(--font-scale)); background: var(--fill); }
+.config-effort.selected { border-color: rgba(50, 116, 246, 0.4); color: var(--accent); font-weight: 600; background: var(--primary-soft); }
 .config-note { margin: 20px 0 10px; color: var(--subtle); font-size: calc(20px * var(--font-scale)); line-height: 1.6; }

@@ -3,6 +3,7 @@ import {Button, Text, View} from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import {appStore} from '../../store/instance'
 import {usePageLayout} from '../../platform/page-layout'
+import AppIcon from '../../components/AppIcon'
 import './index.scss'
 
 const THEMES: {id: 'system' | 'light' | 'dark'; label: string}[] = [
@@ -20,7 +21,7 @@ const FONT_SCALES: {value: number; label: string}[] = [
 export default function SettingsPage() {
   const snapshot = useSyncExternalStore(appStore.subscribe, () => appStore.snapshot)
   const credential = appStore.credential
-  const layout = usePageLayout(snapshot.fontScale)
+  const layout = usePageLayout(snapshot.fontScale, snapshot.theme)
 
   const disconnectOnly = async () => {
     const result = await Taro.showModal({
@@ -43,7 +44,9 @@ export default function SettingsPage() {
 
   return <View className={`settings-page theme-${snapshot.theme}`} style={layout}>
     <View className='settings-header'>
-      <Button className='back-button' onClick={() => Taro.navigateBack()}>‹</Button>
+      <Button className='nav-circle-button' aria-label='返回' onClick={() => Taro.navigateBack()}>
+        <AppIcon name='back' />
+      </Button>
       <Text className='settings-title'>设置</Text>
     </View>
     <View className='settings-content'>
@@ -87,13 +90,14 @@ export default function SettingsPage() {
 
       <View className='settings-card'>
         <View className='settings-row column'>
-          <Text className='settings-label'>说明</Text>
-          <Text className='settings-note'>小程序退到后台时连接可能被系统暂停，Agent 任务仍会在你的电脑上继续。回到前台会自动重连并同步当前会话。</Text>
+          <Text className='settings-label'>后台保活说明</Text>
+          <Text className='settings-note'>小程序切到后台时连接可能被微信暂停，电脑上的 Agent 任务仍会继续运行。回到前台会自动重连并同步最新进度。</Text>
         </View>
       </View>
+
       <Button className='secondary-settings-button' onClick={disconnectOnly}>暂时断开连接</Button>
       <Button className='danger-button' onClick={unpair}>清除这台主机的配对</Button>
-      <View className='settings-footer'>Whaleness 个人版 · 非官方客户端</View>
+      <View className='settings-footer'>随手鲸tap · 非官方个人客户端</View>
     </View>
   </View>
 }

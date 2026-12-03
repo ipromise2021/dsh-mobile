@@ -1,24 +1,43 @@
 import {useMemo, useState} from 'react'
-import {Button, Textarea, View} from '@tarojs/components'
+import {Button, ScrollView, Text, Textarea, View} from '@tarojs/components'
+import Taro from '@tarojs/taro'
 import {appStore} from '../store/instance'
 import type {AppSnapshot} from '../store/app-store'
+import {formatCompactTokens} from '../domain/stats'
+import {isFullAccessPermission, permissionDisplayLabel} from '../domain/session-config'
 import {
   activeSlashToken, commandIsImmediate, commandSubmitRequest, commandToDraft, filterCommands,
 } from '../domain/slash-menu'
+import AppIcon from './AppIcon'
 import VoiceInput from './VoiceInput'
 import './Composer.scss'
 
-export default function Composer({snapshot, onAttach, onConfigure}: {
+function shortDirName(path?: string, fallback?: string): string {
+  if (path) {
+    const parts = path.split(/[\\/]/).filter(Boolean)
+    if (parts.length > 0) return parts[parts.length - 1]
+  }
+  return fallback || ''
+}
+
+export default function Composer({
+  snapshot, onAttach, onConfigureModel, onConfigurePermission, onOpenFiles, workspacePath, workspaceTitle,
+}: {
   snapshot: AppSnapshot
   onAttach?: () => void
-  onConfigure?: () => void
+  onConfigureModel?: () => void
+  onConfigurePermission?: () => void
+  onOpenFiles?: () => void
+  workspacePath?: string
+  workspaceTitle?: string
 }) {
   const [focused, setFocused] = useState(false)
-  const {running, draft, sending, connected, commandGroups: groups, model, permissions} = snapshot
+  const [slashDismissed, setSlashDismissed] = useState(false)
+  const {running, draft, sending, connected, commandGroups: groups, model, permissions, sessionStats} = snapshot
   const token = useMemo(() => activeSlashToken(draft), [draft])
   const matches = useMemo(
-    () => token === null ? [] : filterCommands(groups, token),
-    [groups, token],
+    () => (token === null || slashDismissed) ? [] : filterCommands(groups, token),
+    [groups, token, slashDismissed],
   )
 
   const send = () => {
@@ -37,29 +56,76 @@ export default function Composer({snapshot, onAttach, onConfigure}: {
     appStore.setDraft(commandToDraft(item))
   }
 
-  const readyUploads = snapshot.uploads.filter(item => item.status === 'ready')
-  const permission = permissions?.options.find(option => option.value === permissions.currentValue)?.name
+  const readyUploads = snapshot.uploads
+    .map((item, index) => ({item, index}))
+    .filter(entry => entry.item.status === 'ready')
+  const permission = permissionDisplayLabel(permissions?.currentValue, permissions?.options ?? [])
+  const fullAccess = isFullAccessPermission(permissions?.currentValue, permission)
   const modelItem = snapshot.modelCatalog?.groups.find(group => group.id === model?.provider)
     ?.models.find(item => item.id === model?.model)
-  const modelText = modelItem?.name ?? model?.model ?? '会话配置'
+  const modelText = modelItem?.name ?? model?.model ?? '选择模型'
   const effortText = modelItem?.reasoning?.efforts.find(effort => effort.id === model?.reasoningEffort)?.name
     ?? model?.reasoningEffort
+  const dirLabel = shortDirName(workspacePath, workspaceTitle)
+
+  const handleWorkspaceTap = () => {
+    if (onOpenFiles) { onOpenFiles(); return }
+    if (workspacePath) void Taro.showToast({title: workspacePath, icon: 'none'})
+  }
+
+  const hasStats = Boolean(
+    sessionStats && (
+      sessionStats.tokPerSec !== null
+      || sessionStats.cacheHitPercent !== null
+      || sessionStats.contextPercent !== null
+      || sessionStats.totalTokens !== null
+    ),
+  )
 
   return <View className='composer-dock'>
     {snapshot.error &&
       <Button className='composer-error' onClick={() => appStore.clearError()}>{snapshot.error}</Button>}
+
+    {(dirLabel || onConfigureModel) &&
+      <View className='composer-meta-bar'>
+        {dirLabel &&
+          <Button className='meta-pill meta-dir' onClick={handleWorkspaceTap}
+            aria-label={workspacePath ? `当前工作区目录 ${workspacePath}` : '当前工作区'}>
+            <AppIcon name='files' className='meta-pill-icon' />
+            <Text className='meta-pill-text'>{dirLabel}</Text>
+          </Button>}
+        {onConfigureModel &&
+          <Button className='meta-pill meta-model' onClick={onConfigureModel} aria-label='切换模型与思考等级'>
+            <AppIcon name='think' className='meta-pill-icon' />
+            <Text className='meta-pill-text'>{modelText}{effortText ? ` · ${effortText}` : ''}</Text>
+            <AppIcon name='chevronDown' className='meta-pill-chevron' />
+          </Button>}
+      </View>}
+
     <View className={`composer ${focused ? 'focused' : ''}`}>
       {readyUploads.length > 0 &&
         <View className='attachment-strip'>
-          {readyUploads.map(draft =>
-            <View key={`${draft.name}-${draft.receiptId}`} className='attachment-chip'>
-              <View className='attachment-name'>{draft.name}</View>
-              <View className='attachment-size'>{Math.max(1, Math.round(draft.size / 1024))} KB</View>
+          {readyUploads.map(({item, index}) =>
+            <View key={`${item.name}-${item.receiptId ?? index}`} className='attachment-chip'>
+              <View className='attachment-name'>{item.name}</View>
+              <View className='attachment-size'>{Math.max(1, Math.round(item.size / 1024))} KB</View>
+              <Button className='attachment-remove' aria-label={`移除 ${item.name}`}
+                onClick={() => appStore.removeUpload(index)}>
+                <AppIcon name='close' className='attachment-remove-icon' />
+              </Button>
             </View>)}
-          <View className='attachment-clear' onClick={() => appStore.clearUploads()}>清除</View>
+          {readyUploads.length > 1 &&
+            <View className='attachment-clear' onClick={() => appStore.clearUploads()}>全部清除</View>}
         </View>}
+
       {matches.length > 0 &&
         <View className='slash-menu'>
+          <View className='slash-menu-head'>
+            <Text className='slash-menu-title'>命令与技能</Text>
+            <Button className='slash-menu-close' aria-label='收起命令菜单' onClick={() => setSlashDismissed(true)}>
+              <AppIcon name='close' className='slash-menu-close-icon' />
+            </Button>
+          </View>
           {matches.map(group =>
             <View key={group.id} className='slash-group'>
               <View className='slash-group-title'>{group.title}</View>
@@ -80,26 +146,65 @@ export default function Composer({snapshot, onAttach, onConfigure}: {
         placeholder='输入指令，输入 / 查找命令' placeholderClass='composer-placeholder'
         showConfirmBar={false} adjustPosition cursorSpacing={24}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-        onInput={event => appStore.setDraft(event.detail.value)} />
+        onInput={event => {
+          setSlashDismissed(false)
+          appStore.setDraft(event.detail.value)
+        }} />
+
       <View className='composer-footer'>
-        <View className='composer-controls'>
+        <View className='composer-left'>
           {onAttach &&
-            <Button className='composer-attach' aria-label='添加附件' disabled={!connected || sending} onClick={onAttach}>＋</Button>}
-          {onConfigure && <Button className='composer-config' onClick={onConfigure} aria-label='配置模型、思考等级和权限'>
-            <View className='composer-model'>{modelText}{effortText ? ` · ${effortText}` : ''}</View>
-            {permission && <View className='composer-permission'>{permission}</View>}
-          </Button>}
+            <Button className='composer-attach' aria-label='添加附件' disabled={!connected || sending} onClick={onAttach}>
+              <AppIcon name='attach' className='composer-btn-icon' />
+            </Button>}
+          {onConfigurePermission && permission &&
+            <Button className={`composer-permission-btn ${fullAccess ? 'full-access' : ''}`}
+              onClick={onConfigurePermission} aria-label='切换工作权限'>
+              <AppIcon name='shield' className='composer-perm-icon' />
+              <Text className='composer-perm-text'>{permission}</Text>
+              <AppIcon name='chevronDown' className='composer-perm-chevron' />
+            </Button>}
         </View>
         <View className='composer-actions'>
           {snapshot.speechAvailable && !snapshot.subagent &&
             <VoiceInput disabled={!connected || sending || snapshot.transcribing} />}
           <Button className={running ? 'queue-button' : 'send-button'} aria-label={running ? '加入队列' : '发送消息'}
-            disabled={!draft.trim() || sending} onClick={send}>{running ? '排队' : '↑'}</Button>
-          {running && <Button className='stop-button' aria-label='停止当前回合' onClick={() => appStore.stop()}>■</Button>}
+            disabled={!draft.trim() || sending} onClick={send}>
+            {running ? <Text>排队</Text> : <AppIcon name='send' className='composer-btn-icon' />}
+          </Button>
+          {running &&
+            <Button className='stop-button' aria-label='停止当前回合' onClick={() => appStore.stop()}>
+              <AppIcon name='stop' className='composer-stop-icon' />
+            </Button>}
         </View>
       </View>
       {sending && <View className='composer-status' aria-live='polite'>正在提交…</View>}
-      {snapshot.transcribing && <View className='composer-status' aria-live='polite'>正在转写…</View>}
+      {snapshot.transcribing && <View className='composer-status' aria-live='polite'>正在转写语音…</View>}
     </View>
+
+    {hasStats && sessionStats &&
+      <ScrollView scrollX className='composer-stats-scroll'>
+        <View className='composer-stats-bar' onClick={() => appStore.requestSessionStats()}>
+          {sessionStats.tokPerSec !== null &&
+            <View className='stats-item'>
+              <AppIcon name='bolt' className='stats-icon' />
+              <Text>{sessionStats.tokPerSec} tok/s</Text>
+            </View>}
+          {sessionStats.cacheHitPercent !== null &&
+            <View className='stats-item'>
+              <AppIcon name='cache' className='stats-icon' />
+              <Text>缓存命中 {sessionStats.cacheHitPercent}%</Text>
+            </View>}
+          {sessionStats.contextPercent !== null &&
+            <View className='stats-item'>
+              <AppIcon name='pie' className='stats-icon' />
+              <Text>上下文 {sessionStats.contextPercent}%</Text>
+            </View>}
+          {sessionStats.totalTokens !== null &&
+            <View className='stats-item'>
+              <Text>消耗 {formatCompactTokens(sessionStats.totalTokens)} tok</Text>
+            </View>}
+        </View>
+      </ScrollView>}
   </View>
 }

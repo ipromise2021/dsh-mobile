@@ -8,7 +8,24 @@ import {ownerDisplayName, taskStatusLabel, teamTasks, unassignedTasks, type Suba
 import {canMutatePlugin} from '../domain/plugins'
 import type {GoalAction} from '../domain/session-tasks'
 import {canEditSchedule, type ScheduleDraft, type ScheduleItem} from '../domain/schedule'
+import AppIcon from './AppIcon'
+import BottomSheet from './BottomSheet'
 import './WorkPanels.scss'
+
+function buildRruleTemplate(rrule: string): string {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `DTSTART;TZID=Asia/Shanghai:${y}${m}${d}T090000\nRRULE:${rrule}`
+}
+
+const RULE_PRESETS: {label: string; rrule: string}[] = [
+  {label: '每天 09:00', rrule: 'FREQ=DAILY'},
+  {label: '工作日 09:00', rrule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR'},
+  {label: '每周一 09:00', rrule: 'FREQ=WEEKLY;BYDAY=MO'},
+  {label: '每小时', rrule: 'FREQ=HOURLY'},
+]
 
 export interface WorkActions {
   refresh(): void
@@ -123,7 +140,7 @@ function TeamPanel({snapshot, actions}: {snapshot: AppSnapshot; actions: WorkAct
             {member.role === 'lead' ? '负责人' : '成员'} · {teamTasks(team, member.id).length} 项任务
           </View>
         </View>
-        {selectedMember?.id === member.id && <Text className='member-selected'>✓</Text>}
+        {selectedMember?.id === member.id && <AppIcon name='check' className='member-selected-icon' />}
       </Button>)}
 
     {(team.enabled || team.tasks.length > 0) && <>
@@ -148,7 +165,10 @@ function TeamPanel({snapshot, actions}: {snapshot: AppSnapshot; actions: WorkAct
             </View>
             <View className='team-task-meta'>
               {owner
-                ? <Button className='team-owner' onClick={() => setFilter({memberId: owner.id})}>负责人 {ownerName} ›</Button>
+                ? <Button className='team-owner' onClick={() => setFilter({memberId: owner.id})}>
+                  <Text>负责人 {ownerName}</Text>
+                  <AppIcon name='chevronRight' className='team-owner-icon' />
+                </Button>
                 : <Text>负责人 {ownerName}</Text>}
               {task.ready ? ' · 可开始' : ''}
               {task.blockedBy.length > 0 ? ` · 依赖 ${task.blockedBy.length} 项` : ''}
@@ -163,14 +183,14 @@ function TeamPanel({snapshot, actions}: {snapshot: AppSnapshot; actions: WorkAct
         const canOpen = Boolean(entry.parentSessionId) && entry.mode !== 'external'
         return <Button key={entry.sessionId} className='member-row member-select' disabled={!canOpen}
           onClick={() => actions.openSubagent(entry)}>
-          <View className='member-avatar sub'>↳</View>
+          <View className='member-avatar sub'><AppIcon name='chevronRight' className='member-avatar-icon' /></View>
           <View className='member-main'>
             <View className='member-name'>{entry.name}</View>
             <View className='member-meta'>
               {canOpen ? (entry.resumable ? '可继续对话' : '只读') : '此会话无法在手机上打开'}
             </View>
           </View>
-          {canOpen && <Text className='member-selected'>›</Text>}
+          {canOpen && <AppIcon name='chevronRight' className='member-chevron-icon' />}
         </Button>
       })}</>}
   </View>
@@ -223,10 +243,17 @@ function SchedulePanel({snapshot, actions, saving, setSaving}: {
       </View>
       <View className='form-field'>
         <Text className='form-label'>重复规则（iCalendar RRULE）</Text>
+        <View className='rule-presets'>
+          {RULE_PRESETS.map(preset =>
+            <Button key={preset.label} className='rule-preset-chip' disabled={saving}
+              onClick={() => setDraft({...draft, rule: buildRruleTemplate(preset.rrule)})}>
+              {preset.label}
+            </Button>)}
+        </View>
         <Textarea className='form-input area mono' value={draft.rule} autoHeight maxlength={-1} disabled={saving}
           placeholder={'DTSTART;TZID=Asia/Shanghai:20261203T090000\nRRULE:FREQ=DAILY'}
           onInput={event => setDraft({...draft, rule: event.detail.value})} />
-        <Text className='form-hint'>必须包含 DTSTART 与 RRULE 两行。</Text>
+        <Text className='form-hint'>点上方快捷模板一键生成，也可手动调整时间与规则。</Text>
       </View>
       {error && <View className='panel-warning' onClick={() => setError('')}>{error}</View>}
       <View className='goal-actions'>
@@ -244,7 +271,7 @@ function SchedulePanel({snapshot, actions, saving, setSaving}: {
       setDraft({title: '', prompt: '', rule: '', targetSessionId: snapshot.selectedSessionId})
       setEditingItem(null)
       setError('')
-    }}>＋ 新建定时任务</Button>
+    }}><AppIcon name='plus' className='new-schedule-icon' /><Text>新建定时任务</Text></Button>
     {conflict &&
       <View className='panel-warning'>任务已被其他端修改，已重新读取，请确认后再保存。</View>}
     {items.length === 0
@@ -325,15 +352,13 @@ export default function WorkPanels({tab, snapshot, actions}: {
   actions: WorkActions
 }) {
   const [scheduleSaving, setScheduleSaving] = useState(false)
-  return <View className='sheet-mask' onClick={() => { if (!scheduleSaving) actions.close() }}>
-    <View className='sheet-surface work-sheet' onClick={event => event.stopPropagation()}>
-      <View className='sheet-handle' />
+  return <BottomSheet onClose={actions.close} disabled={scheduleSaving} sheetClassName='work-sheet'>
       <View className='work-head'>
         <View className='sheet-title'>
           {tab === 'tasks' ? '任务与目标' : tab === 'team' ? 'Agent 团队'
             : tab === 'schedule' ? '定时任务' : '插件'}
         </View>
-        <Button className='work-close' onClick={actions.close} disabled={scheduleSaving}>完成</Button>
+        <Button className='sheet-close-pill' onClick={actions.close} disabled={scheduleSaving}>完成</Button>
       </View>
       <ScrollView scrollY className='work-scroll'>
         {tab === 'tasks' && <TaskPanel snapshot={snapshot} actions={actions} />}
@@ -342,6 +367,5 @@ export default function WorkPanels({tab, snapshot, actions}: {
           saving={scheduleSaving} setSaving={setScheduleSaving} />}
         {tab === 'plugins' && <PluginPanel snapshot={snapshot} actions={actions} />}
       </ScrollView>
-    </View>
-  </View>
+  </BottomSheet>
 }

@@ -7,6 +7,7 @@ import {
   emptyDrafts, toggleOption, type QuestionDraft,
 } from '../domain/interactions'
 import {appStore} from '../store/instance'
+import AppIcon from './AppIcon'
 import './InteractionCards.scss'
 
 export function QuestionCard({request}: {request: QuestionRequest}) {
@@ -43,7 +44,9 @@ export function QuestionCard({request}: {request: QuestionRequest}) {
         {request.questions.length > 1 &&
           <View className='interaction-subtitle'>问题 {index + 1} / {request.questions.length}</View>}
       </View>
-      <Button className='interaction-close' onClick={cancel}>×</Button>
+      <Button className='interaction-close' aria-label='跳过' onClick={cancel}>
+        <AppIcon name='close' className='interaction-close-icon' />
+      </Button>
     </View>
 
     <View className='interaction-body'>
@@ -57,7 +60,7 @@ export function QuestionCard({request}: {request: QuestionRequest}) {
         return <View key={option.label} className={`option-row ${selected ? 'selected' : ''}`}
           onClick={() => update(toggleOption(question, draft, option.label))}>
           <View className={`option-check ${question.multiSelect ? 'square' : 'circle'} ${selected ? 'on' : ''}`}>
-            {selected ? '✓' : ''}
+            {selected ? <AppIcon name='check' className='option-check-icon' /> : null}
           </View>
           <View className='option-text'>
             <View className='option-label'>{option.label}</View>

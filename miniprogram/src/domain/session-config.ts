@@ -64,6 +64,37 @@ export function permissionRequest(sessionId: string, name: string) {
   return {type: 'permission', sessionId, name}
 }
 
+export function isFullAccessPermission(value?: string | null, name?: string | null): boolean {
+  const v = (value ?? '').trim().toLowerCase()
+  const n = (name ?? '').trim().toLowerCase()
+  return v === 'danger-full-access' || v === 'full-access' || v === 'full_access'
+    || v.includes('full-access') || v.includes('bypass')
+    || n.includes('完全权限') || n.includes('完全访问') || n.includes('full access')
+}
+
+export function permissionDisplayLabel(
+  currentValue: string | null | undefined,
+  options: PermissionOption[],
+): string | undefined {
+  if (!currentValue) return undefined
+  const matched = options.find(option => option.value === currentValue)
+  const rawName = matched?.name?.trim()
+  const isBuiltinAlias = !rawName || rawName === currentValue || [
+    'Ask', 'Ask every time',
+    'Read', 'Read-only', 'Read Only',
+    'Workspace write', 'Workspace Write',
+    'Full access', 'Full Access',
+  ].includes(rawName)
+  if (!isBuiltinAlias) return rawName
+  switch (currentValue) {
+    case 'ask': return '每次询问'
+    case 'read-only': return '只读'
+    case 'workspace-write': return '工作区写入'
+    case 'danger-full-access': return '完全权限'
+    default: return rawName ?? currentValue
+  }
+}
+
 export function commandsRequest(sessionId: string, locale: string) {
   return {type: 'commands', sessionId, locale}
 }

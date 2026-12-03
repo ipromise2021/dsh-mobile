@@ -1,6 +1,15 @@
-import {ScrollView, Text, View} from '@tarojs/components'
+import {Button, ScrollView, Text, View} from '@tarojs/components'
+import Taro from '@tarojs/taro'
 import {inlineSegments, parseMarkdown, type MarkdownBlock} from '../domain/markdown'
+import AppIcon from './AppIcon'
 import './MarkdownMessage.scss'
+
+function copyCode(code: string) {
+  void Taro.setClipboardData({
+    data: code,
+    success: () => { void Taro.showToast({title: '已复制代码', icon: 'none'}) },
+  })
+}
 
 function Inline({text}: {text: string}) {
   return <>{inlineSegments(text).map((segment, index) => {
@@ -27,7 +36,13 @@ function Block({block}: {block: MarkdownBlock}) {
   }
   if (block.type === 'code') {
     return <View className='md-code'>
-      {block.language ? <View className='md-code-language'>{block.language.toUpperCase()}</View> : null}
+      <View className='md-code-head'>
+        <Text className='md-code-language'>{block.language ? block.language.toUpperCase() : 'CODE'}</Text>
+        <Button className='md-code-copy' onClick={() => copyCode(block.code)}>
+          <AppIcon name='copy' className='md-code-copy-icon' />
+          <Text>复制</Text>
+        </Button>
+      </View>
       <ScrollView className='md-code-scroll' scrollX>
         <Text className='md-code-text' userSelect>{block.code}</Text>
       </ScrollView>

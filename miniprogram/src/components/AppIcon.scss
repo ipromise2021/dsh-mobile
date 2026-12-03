@@ -1,0 +1,16 @@
+.app-icon {
+  display: inline-block;
+  flex: none;
+  width: calc(32px * var(--font-scale));
+  height: calc(32px * var(--font-scale));
+  background-color: currentColor;
+  /* --icon 由组件内联注入，这里同时声明前缀与非前缀，兼容新旧内核。 */
+  mask-image: var(--icon);
+  -webkit-mask-image: var(--icon);
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+}

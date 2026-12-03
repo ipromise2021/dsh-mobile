@@ -15,9 +15,8 @@ import {
   parsePresets, permissionRequest, selectModel,
   type ModelCatalog, type PresetCatalog, type SessionPermissions, type SlashCommandGroup,
 } from '../domain/session-config'
-import {
-  applyPinned, applyRenamed, parseArchived, parsePinned,
-} from '../domain/catalog'
+import { applyPinned, applyRenamed, parseArchived, parsePinned } from '../domain/catalog'
+import { mergeSessionStats, type SessionStatsState } from '../domain/stats'
 import { buildTrajectory, summarizeTrajectory, type TrajectoryGroup, type TrajectorySummary } from '../domain/trajectory'
 import {
   buildChangesDiffRequest, buildChangesSummaryRequest, parseChangesDiff,
@@ -83,6 +82,7 @@ export interface AppSnapshot {
   connected: boolean
   workspaces: Workspace[]
   sessions: SessionSummary[]
+  pinnedSessionIds: string[]
   selectedWorkspaceId: string | null
   selectedSessionId: string | null
   searchResultIds: string[]
@@ -130,6 +130,7 @@ export interface AppSnapshot {
   hostVersion: string | null
   schedules: ScheduleList
   plugins: PluginCatalog | null
+  sessionStats: SessionStatsState | null
 }
 
 export interface AppStoreOptions {
@@ -185,6 +186,7 @@ export class AppStore {
   private speechProviderId: string | undefined
   private speechLanguage: string | undefined
   private speechMaxSeconds = 120
+  private sessionStats: SessionStatsState | null = null
   private pendingTranscript: {requestId: string; sessionId: string | null} | null = null
   private uploadsBySession = new Map<string, UploadDraft[]>()
   private tasksProjection: SessionTasksProjection = {seq: null, todos: []}
@@ -251,6 +253,7 @@ export class AppStore {
         connected: this.connection.state === 'connected',
         workspaces: this.state.workspaces,
         sessions: mergeCatalog(this.state, this.selectedWorkspaceId),
+        pinnedSessionIds: this.state.pinnedSessionIds ?? [],
         selectedWorkspaceId: this.selectedWorkspaceId,
         selectedSessionId: this.selectedSessionId,
         searchResultIds: this.searchResultIds,
@@ -301,6 +304,7 @@ export class AppStore {
         speechProviderId: this.speechProviderId,
         speechLanguage: this.speechLanguage,
         speechMaxSeconds: this.speechMaxSeconds,
+        sessionStats: this.sessionStats,
       }
     }
     return this.snapshotCache
@@ -579,8 +583,31 @@ export class AppStore {
       return
     }
 
-    if (kind === 'permission-options' || kind === 'permission') {
+    if (kind === 'select-model') {
+      const parsed = parseModels(frame)
+      this.modelCatalog = this.modelCatalog
+        ? {
+          current: parsed.current ?? this.modelCatalog.current,
+          routable: frame.routable === undefined ? this.modelCatalog.routable : parsed.routable,
+          groups: parsed.groups.length > 0 ? parsed.groups : this.modelCatalog.groups,
+        }
+        : parsed
+      this.emit()
+      return
+    }
+
+    if (kind === 'permission-options') {
       this.permissions = parsePermissionOptions(frame)
+      this.emit()
+      return
+    }
+
+    if (kind === 'permission') {
+      const parsed = parsePermissionOptions(frame)
+      this.permissions = {
+        options: parsed.options.length > 0 ? parsed.options : (this.permissions?.options ?? []),
+        currentValue: parsed.currentValue ?? this.permissions?.currentValue ?? null,
+      }
       this.emit()
       return
     }
@@ -597,6 +624,15 @@ export class AppStore {
     if (kind === 'agent-presets') {
       this.presets = parsePresets(frame)
       this.emit()
+      return
+    }
+
+    if ((kind === 'session-stats' || kind === 'context-usage') && (!sessionId || sessionId === this.selectedSessionId)) {
+      const next = mergeSessionStats(this.sessionStats, frame)
+      if (next !== this.sessionStats) {
+        this.sessionStats = next
+        this.emit()
+      }
       return
     }
 
@@ -730,9 +766,16 @@ export class AppStore {
     }
 
     if (kind === 'session-status' && sessionId) {
+      const wasRunning = this.conversation.running
+      const running = frame.running === true
       this.state = {...this.state, sessions: this.state.sessions.map(item =>
-        item.sessionId === sessionId ? {...item, running: frame.running === true} : item)}
-      if (sessionId === this.selectedSessionId) this.conversation.running = frame.running === true
+        item.sessionId === sessionId ? {...item, running} : item)}
+      if (sessionId === this.selectedSessionId) {
+        this.conversation.running = running
+        if (wasRunning && !running && !this.subagent) {
+          this.requestSessionStats()
+        }
+      }
       this.emit()
       return
     }
@@ -750,6 +793,12 @@ export class AppStore {
         return
       }
       if (requestType === 'speech-cancel') return
+      if (requestType === 'speech-catalog' || requestType === 'speech-subscribe') {
+        this.speechAvailable = false
+        this.emit()
+        return
+      }
+      if (requestType === 'session-stats' || requestType === 'context-usage') return
       const waiter = requestId ? this.frameWaiters.get(requestId) : undefined
       if (requestType === 'search' && this.searchInFlight) {
         this.searchInFlight = false
@@ -988,6 +1037,7 @@ export class AppStore {
     this.modelCatalog = null
     this.permissions = null
     this.commandGroups = []
+    this.sessionStats = null
     this.files = []
     this.filesPath = ''
     this.changes = null
@@ -1091,6 +1141,16 @@ export class AppStore {
 
   clearUploads(): void {
     if (this.selectedSessionId) this.uploadsBySession.delete(this.selectedSessionId)
+    this.emit()
+  }
+
+  removeUpload(index: number): void {
+    if (!this.selectedSessionId) return
+    const current = this.uploadsBySession.get(this.selectedSessionId)
+    if (!current || index < 0 || index >= current.length) return
+    const next = current.filter((_, i) => i !== index)
+    if (next.length > 0) this.uploadsBySession.set(this.selectedSessionId, next)
+    else this.uploadsBySession.delete(this.selectedSessionId)
     this.emit()
   }
 
@@ -1563,6 +1623,13 @@ export class AppStore {
     this.connection.send(REQUESTS.permissionOptions(this.selectedSessionId))
     this.connection.send(REQUESTS.models(this.selectedSessionId))
     this.connection.send(commandsRequest(this.selectedSessionId, 'zh-CN'))
+    this.requestSessionStats()
+  }
+
+  requestSessionStats(): void {
+    if (!this.selectedSessionId || this.subagent) return
+    this.connection.send({type: 'session-stats', sessionId: this.selectedSessionId})
+    this.connection.send({type: 'context-usage', sessionId: this.selectedSessionId})
   }
 
   /** Host 命令必须走 command-execute，不能塞进 message。 */

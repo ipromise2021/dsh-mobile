@@ -3,6 +3,7 @@ import {Button, View} from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import {appStore} from '../store/instance'
 import {buildPcm16Wav, recordingTooLong, toBase64} from '../domain/audio'
+import AppIcon from './AppIcon'
 import './VoiceInput.scss'
 
 declare const wx: {
@@ -126,9 +127,9 @@ export default function VoiceInput({disabled}: {disabled: boolean}) {
     <Button className={`voice-button ${recording ? 'recording' : ''} ${disabled ? 'disabled' : ''}`}
       aria-label={recording ? '松手转写' : '按住说话'} aria-disabled={disabled}
       onTouchStart={begin} onTouchEnd={() => end(false)} onTouchCancel={() => end(true)}>
-      {recording ? '●' : '🎙'}
+      <AppIcon name={recording ? 'stop' : 'mic'} className='voice-icon' />
     </Button>
-    {recording && <View className='voice-hint'>松手转写</View>}
+    {recording && <View className='voice-hint'>录音中 · 松手转写</View>}
     {error && <View className='voice-error' onClick={() => setError('')}>{error}</View>}
   </View>
 }

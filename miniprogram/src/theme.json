@@ -1,0 +1,10 @@
+{
+  "light": {
+    "bgColor": "#f4f6fa",
+    "bgTxtStyle": "dark"
+  },
+  "dark": {
+    "bgColor": "#071322",
+    "bgTxtStyle": "light"
+  }
+}

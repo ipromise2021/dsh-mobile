@@ -1,7 +1,10 @@
 import {Button, ScrollView, Text, View} from '@tarojs/components'
+import Taro from '@tarojs/taro'
 import type {AppSnapshot} from '../store/app-store'
 import {canPreviewInline, fileKind, presentSize, safeExtension} from '../domain/files'
 import {formatHunk, summarizeDiffStats} from '../domain/diff'
+import AppIcon from './AppIcon'
+import BottomSheet from './BottomSheet'
 import './FileWorkspace.scss'
 
 export interface FileWorkspaceActions {
@@ -12,8 +15,12 @@ export interface FileWorkspaceActions {
   close(): void
 }
 
+function cleanParts(path: string): string[] {
+  return path.split(/[\\/]/).filter(part => part && part !== '.')
+}
+
 function breadcrumbs(path: string): {label: string; path: string}[] {
-  const parts = path.split('/').filter(Boolean)
+  const parts = cleanParts(path)
   const items = [{label: '根目录', path: ''}]
   let accumulated = ''
   for (const part of parts) {
@@ -21,6 +28,13 @@ function breadcrumbs(path: string): {label: string; path: string}[] {
     items.push({label: part, path: accumulated})
   }
   return items
+}
+
+function resolveFullDirectory(workspacePath: string | undefined, filesPath: string): string {
+  const rel = cleanParts(filesPath).join('/')
+  const base = workspacePath?.trim().replace(/[\\/]+$/, '') ?? ''
+  if (base) return rel ? `${base}/${rel}` : base
+  return rel ? `/${rel}` : '/'
 }
 
 function DiffPanel({snapshot, actions}: {snapshot: AppSnapshot; actions: FileWorkspaceActions}) {
@@ -84,21 +98,34 @@ function DiffPanel({snapshot, actions}: {snapshot: AppSnapshot; actions: FileWor
   </View>
 }
 
-export default function FileWorkspace({snapshot, actions}: {
+export default function FileWorkspace({snapshot, workspacePath, actions}: {
   snapshot: AppSnapshot
+  workspacePath?: string
   actions: FileWorkspaceActions
 }) {
   const crumbs = breadcrumbs(snapshot.filesPath)
   const changes = snapshot.changes
   const diffOpen = snapshot.activeDiffIndex !== null
+  const fullDirectory = resolveFullDirectory(workspacePath, snapshot.filesPath)
 
-  return <View className='sheet-mask' onClick={actions.close}>
-    <View className='sheet-surface file-sheet' onClick={event => event.stopPropagation()}>
-      <View className='sheet-handle' />
+  const copyPath = () => {
+    void Taro.setClipboardData({
+      data: fullDirectory,
+      success: () => { void Taro.showToast({title: '已复制路径', icon: 'none'}) },
+    })
+  }
+
+  return <BottomSheet onClose={actions.close} sheetClassName='file-sheet'>
       <View className='file-sheet-head'>
         <View className='sheet-title'>{diffOpen ? '文件改动' : '工作区文件'}</View>
-        <Button className='file-close' onClick={actions.close}>完成</Button>
+        <Button className='sheet-close-pill' onClick={actions.close}>完成</Button>
       </View>
+
+      {!diffOpen &&
+        <View className='file-full-path' onClick={copyPath}>
+          <Text className='file-full-path-text' userSelect>{fullDirectory}</Text>
+          <AppIcon name='copy' className='file-full-path-copy' />
+        </View>}
 
       {diffOpen
         ? <ScrollView scrollY scrollX className='file-scroll'>
@@ -121,14 +148,16 @@ export default function FileWorkspace({snapshot, actions}: {
                       {file.oversized ? ' · 过大' : ''}
                     </View>
                   </View>
-                  <Text className='chevron'>›</Text>
+                  <AppIcon name='chevronRight' className='chevron-icon' />
                 </View>)}
             </View>}
 
           <View className='crumbs'>
-            {crumbs.map(crumb =>
-              <Text key={crumb.path} className='crumb'
-                onClick={() => actions.openDirectory(crumb.path)}>{crumb.label} / </Text>)}
+            {crumbs.map((crumb, index) =>
+              <Text key={crumb.path} className={`crumb ${index === crumbs.length - 1 ? 'current' : ''}`}
+                onClick={() => actions.openDirectory(crumb.path)}>
+                {crumb.label}{index < crumbs.length - 1 ? ' / ' : ''}
+              </Text>)}
           </View>
 
           {snapshot.files.length === 0
@@ -137,7 +166,7 @@ export default function FileWorkspace({snapshot, actions}: {
               <View key={entry.path} className='file-row'
                 onClick={() => entry.isDirectory ? actions.openDirectory(entry.path) : actions.openFile(entry.path)}>
                 <View className={`file-icon kind-${entry.isDirectory ? 'dir' : fileKind(entry.name)}`}>
-                  {entry.isDirectory ? '▣' : safeExtension(entry.name).slice(0, 3).toUpperCase() || '·'}
+                  {entry.isDirectory ? <AppIcon name='files' className='file-dir-icon' /> : safeExtension(entry.name).slice(0, 3).toUpperCase() || '·'}
                 </View>
                 <View className='file-main'>
                   <View className='file-name'>{entry.name}</View>
@@ -146,9 +175,8 @@ export default function FileWorkspace({snapshot, actions}: {
                     {!entry.isDirectory && !canPreviewInline(fileKind(entry.name)) ? ' · 需下载查看' : ''}
                   </View>
                 </View>
-                <Text className='chevron'>›</Text>
+                <AppIcon name='chevronRight' className='chevron-icon' />
               </View>)}
         </ScrollView>}
-    </View>
-  </View>
+  </BottomSheet>
 }

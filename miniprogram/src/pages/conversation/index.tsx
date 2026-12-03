@@ -1,16 +1,19 @@
-import {useEffect, useMemo, useState, useSyncExternalStore} from 'react'
+import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
 import {Button, Input, ScrollView, Text, View} from '@tarojs/components'
-import Taro, {useDidShow, useRouter} from '@tarojs/taro'
+import Taro, {useDidShow, useResize, useRouter} from '@tarojs/taro'
 import {appStore} from '../../store/instance'
+import AppIcon from '../../components/AppIcon'
+import BottomSheet from '../../components/BottomSheet'
 import MarkdownMessage from '../../components/MarkdownMessage'
 import Composer from '../../components/Composer'
 import TrajectoryView from '../../components/TrajectoryView'
-import SessionConfigSheet from '../../components/SessionConfigSheet'
+import SessionConfigSheet, {type ConfigSheetMode} from '../../components/SessionConfigSheet'
 import FileWorkspace from '../../components/FileWorkspace'
 import UploadPicker from '../../components/UploadPicker'
 import WorkPanels from '../../components/WorkPanels'
 import {ApprovalCard, QuestionCard} from '../../components/InteractionCards'
 import {fileKind} from '../../domain/files'
+import {taskProgress} from '../../domain/session-tasks'
 import type {SubagentEntry} from '../../domain/team'
 import type {TrajectoryNode} from '../../domain/trajectory'
 import {usePageLayout} from '../../platform/page-layout'
@@ -22,30 +25,82 @@ function elapsedLabel(startedAt: number | null, running: boolean): string {
   return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
 }
 
+function copyText(data: string, toast = '已复制到剪贴板') {
+  void Taro.setClipboardData({
+    data,
+    success: () => { void Taro.showToast({title: toast, icon: 'none'}) },
+  })
+}
+
 export default function ConversationPage() {
   const router = useRouter()
   const snapshot = useSyncExternalStore(appStore.subscribe, () => appStore.snapshot)
   const [, setTick] = useState(0)
   const [autoFollow, setAutoFollow] = useState(true)
-  const [showConfig, setShowConfig] = useState(false)
+  const [configMode, setConfigMode] = useState<ConfigSheetMode | null>(null)
   const [showActions, setShowActions] = useState(false)
   const [highlight, setHighlight] = useState<string | null>(null)
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameValue, setRenameValue] = useState('')
-  const [scrollTarget, setScrollTarget] = useState('')
   const [showFiles, setShowFiles] = useState(false)
   const [showUpload, setShowUpload] = useState(false)
   const [workTab, setWorkTab] = useState<'tasks' | 'team' | 'schedule' | 'plugins' | null>(null)
   const [trajectoryDetail, setTrajectoryDetail] = useState<TrajectoryNode | null>(null)
+  const [toolDetail, setToolDetail] = useState<{title: string; text: string; isError?: boolean} | null>(null)
+  const [textPreview, setTextPreview] = useState<{title: string; content: string} | null>(null)
+  const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({})
   const [teamOrigin, setTeamOrigin] = useState<string | null>(null)
-  const layout = usePageLayout(snapshot.fontScale)
+  const autoFollowRef = useRef(true)
+  const userTouchingRef = useRef(false)
+  const viewportHeightRef = useRef(640)
+  const scrollHeightRef = useRef(0)
+  const layout = usePageLayout(snapshot.fontScale, snapshot.theme)
   const conversation = appStore.conversation
   const items = conversation.items
+
+  const measureViewport = () => {
+    Taro.createSelectorQuery?.().select('#conversation-scroll').boundingClientRect(rect => {
+      const box = Array.isArray(rect) ? rect[0] : rect
+      if (box && box.height > 0) viewportHeightRef.current = box.height
+    }).exec()
+  }
+
+  const withScrollNode = (fn: (node: Taro.ScrollViewContext) => void) => {
+    Taro.createSelectorQuery?.().select('#conversation-scroll').node(res => {
+      const node = (Array.isArray(res) ? res[0]?.node : res?.node) as Taro.ScrollViewContext | undefined
+      if (node) fn(node)
+    }).exec()
+  }
+
+  const scrollToEndImperative = (animated: boolean) => {
+    const query = Taro.createSelectorQuery?.()
+    if (!query) return
+    query
+      .select('#conversation-scroll').boundingClientRect()
+      .select('#conversation-content').boundingClientRect()
+      .select('#conversation-scroll').node()
+      .exec(res => {
+        const scrollRect = res?.[0] as {height?: number} | undefined
+        const contentRect = res?.[1] as {height?: number} | undefined
+        const node = (res?.[2] as {node?: Taro.ScrollViewContext} | undefined)?.node
+        const vh = scrollRect?.height && scrollRect.height > 0 ? scrollRect.height : viewportHeightRef.current
+        const ch = contentRect?.height && contentRect.height > 0 ? contentRect.height : scrollHeightRef.current
+        viewportHeightRef.current = vh
+        if (ch > 0) scrollHeightRef.current = ch
+        if (!node?.scrollTo || ch <= vh) return
+        const targetTop = Math.max(0, ch - vh)
+        node.scrollTo({top: targetTop, animated, duration: animated ? 220 : 0})
+      })
+  }
 
   useEffect(() => {
     const sessionId = router.params.sessionId
     if (sessionId && snapshot.selectedSessionId !== sessionId) appStore.selectSession(sessionId)
+    const timer = setTimeout(measureViewport, 60)
+    return () => { clearTimeout(timer) }
   }, [])
+
+  useResize(() => { measureViewport() })
 
   useEffect(() => {
     if (!snapshot.running) return
@@ -53,11 +108,23 @@ export default function ConversationPage() {
     return () => clearInterval(timer)
   }, [snapshot.running])
 
+  useEffect(() => {
+    if (snapshot.viewMode !== 'conversation' || items.length === 0) return
+    if (autoFollowRef.current && !userTouchingRef.current) {
+      const timer = setTimeout(() => scrollToEndImperative(false), 32)
+      return () => clearTimeout(timer)
+    }
+  }, [snapshot.conversationRevision, snapshot.selectedSessionId, snapshot.viewMode, items.length])
+
   useDidShow(() => { appStore.resume() })
 
   const session = useMemo(
     () => snapshot.sessions.find(item => item.sessionId === snapshot.selectedSessionId),
     [snapshot.sessions, snapshot.selectedSessionId],
+  )
+  const workspace = useMemo(
+    () => snapshot.workspaces.find(item => item.workspaceId === snapshot.selectedWorkspaceId),
+    [snapshot.workspaces, snapshot.selectedWorkspaceId],
   )
   const title = snapshot.subagent?.name ?? (session ? appStore.titleFor(session) : '新会话')
   // 新建会话时没有明确会话，不能展示其他会话的待办，避免误批。
@@ -67,7 +134,15 @@ export default function ConversationPage() {
     ? snapshot.pendingQuestions.filter(item => item.sessionId === activeSessionId) : []
   const approvals = activeSessionId && !readOnly
     ? snapshot.pendingApprovals.filter(item => item.sessionId === activeSessionId) : []
+  const pendingInteractionCount = questions.length + approvals.length
   const elapsed = elapsedLabel(conversation.activeTurnStartedAt, snapshot.running)
+  const pinned = activeSessionId ? snapshot.pinnedSessionIds.includes(activeSessionId) : false
+  const progress = taskProgress(snapshot.tasks)
+  const changesCount = snapshot.changes?.total ?? 0
+  const sheetOpen = Boolean(
+    configMode || showActions || renameOpen || showFiles || showUpload
+    || workTab || trajectoryDetail || toolDetail || textPreview,
+  )
 
   const openTeam = () => {
     setShowActions(false)
@@ -80,24 +155,40 @@ export default function ConversationPage() {
     if (!activeSessionId || !appStore.selectSubagent(entry)) return
     setTeamOrigin(activeSessionId)
     setWorkTab(null)
+    autoFollowRef.current = true
     setAutoFollow(true)
-    setScrollTarget('')
   }
 
   const back = () => {
     if (!teamOrigin) { void Taro.navigateBack(); return }
     appStore.selectSession(teamOrigin)
     setTeamOrigin(null)
+    autoFollowRef.current = true
     setAutoFollow(true)
-    setScrollTarget('')
     openTeam()
+  }
+
+  const scrollToTop = () => {
+    withScrollNode(node => {
+      node.scrollTo?.({top: 0, animated: true, duration: 220})
+    })
+  }
+
+  const scrollToBottom = () => {
+    appStore.setViewMode('conversation')
+    autoFollowRef.current = true
+    setAutoFollow(true)
+    setTimeout(() => scrollToEndImperative(true), 24)
   }
 
   const jumpToItem = (itemId: string) => {
     appStore.setViewMode('conversation')
+    autoFollowRef.current = false
     setAutoFollow(false)
     setHighlight(itemId)
-    setScrollTarget(`item-${itemId}`)
+    setTimeout(() => {
+      withScrollNode(node => node.scrollIntoView?.(`#item-${itemId}`))
+    }, 32)
     setTimeout(() => setHighlight(null), 2400)
   }
 
@@ -106,9 +197,8 @@ export default function ConversationPage() {
     appStore.resyncSession(snapshot.selectedSessionId)
   }
 
-  const renameCurrent = async () => {
+  const renameCurrent = () => {
     if (!snapshot.selectedSessionId) return
-    // showModal 的 editable 能力在部分基础库/类型定义中缺失，这里用自定义输入弹层。
     setRenameOpen(true)
     setRenameValue(title)
     setShowActions(false)
@@ -126,37 +216,77 @@ export default function ConversationPage() {
     setShowActions(false)
   }
 
+  const toggleReasoning = (id: string) => {
+    setExpandedReasoning(current => ({...current, [id]: !current[id]}))
+  }
+
   return <View className={`conversation-page theme-${snapshot.theme}`} style={layout}>
     <View className='conversation-header'>
-      <Button className='back-button' aria-label={teamOrigin ? '返回团队' : '返回'} onClick={back}>‹</Button>
-      <View className='header-title'>
+      <Button className='nav-circle-button' aria-label={teamOrigin ? '返回团队' : '返回'} onClick={back}>
+        <AppIcon name='back' />
+      </Button>
+      <View className='header-title' onClick={scrollToTop}>
         <View className='conversation-title'>{title}</View>
         <View className='conversation-status'>
           {snapshot.running
-            ? <><Text className='running-dot' /> 深度求索中 {elapsed && <Text className='elapsed'>{elapsed}</Text>}</>
-            : snapshot.connected ? '已连接' : '未连接'}
+            ? <><Text className='running-dot' /> 思考执行中 {elapsed && <Text className='elapsed'>{elapsed}</Text>}</>
+            : <><Text className={`status-dot-sm ${snapshot.connected ? 'online' : ''}`} />
+              {snapshot.connected ? '已连接' : '未连接'}</>}
         </View>
       </View>
       {!snapshot.subagent &&
-        <Button className='header-more' aria-label='会话操作' onClick={() => setShowActions(true)}>⋯</Button>}
+        <Button className='nav-circle-button' aria-label='更多操作' onClick={() => setShowActions(true)}>
+          <AppIcon name='more' />
+        </Button>}
     </View>
 
-    <View className='view-switch'>
-      <Button className={`view-tab ${snapshot.viewMode === 'conversation' ? 'active' : ''}`}
-        onClick={() => appStore.setViewMode('conversation')}>对话</Button>
-      <Button className={`view-tab ${snapshot.viewMode === 'trajectory' ? 'active' : ''}`}
-        onClick={() => appStore.setViewMode('trajectory')}>轨迹</Button>
+    <View className='conversation-toolbar'>
+      <View className='view-switch'>
+        <Button className={`view-tab ${snapshot.viewMode === 'conversation' ? 'active' : ''}`}
+          onClick={() => appStore.setViewMode('conversation')}>对话</Button>
+        <Button className={`view-tab ${snapshot.viewMode === 'trajectory' ? 'active' : ''}`}
+          onClick={() => appStore.setViewMode('trajectory')}>轨迹</Button>
+      </View>
+
+      {activeSessionId && !snapshot.subagent &&
+        <ScrollView scrollX className='toolbar-chips-scroll'>
+          <View className='toolbar-chips'>
+            <Button className={`toolbar-chip ${changesCount > 0 ? 'accent' : ''}`} onClick={() => {
+              setShowFiles(true); appStore.listFiles()
+            }}>
+              <AppIcon name='files' className='toolbar-chip-icon' />
+              <Text>文件{changesCount > 0 ? ` · ${changesCount}改` : ''}</Text>
+            </Button>
+            <Button className='toolbar-chip' onClick={() => {
+              setWorkTab('tasks'); appStore.requestTasks(); appStore.requestGoal()
+            }}>
+              <AppIcon name='tasks' className='toolbar-chip-icon' />
+              <Text>{progress.total > 0 ? `任务 ${progress.done}/${progress.total}` : '任务'}</Text>
+            </Button>
+            {(snapshot.capabilities.team || snapshot.capabilities.subagents) &&
+              <Button className='toolbar-chip' onClick={openTeam}>
+                <AppIcon name='team' className='toolbar-chip-icon' />
+                <Text>{snapshot.capabilities.team ? '团队' : '子会话'}</Text>
+              </Button>}
+          </View>
+        </ScrollView>}
     </View>
 
-    <ScrollView scrollY className='conversation-scroll'
-      scrollIntoView={scrollTarget || (autoFollow && snapshot.viewMode === 'conversation' && items.length > 0 ? 'message-end' : '')}
-      scrollWithAnimation
+    <View className='conversation-body'>
+    <ScrollView id='conversation-scroll' enhanced bounces scrollAnchoring enableBackToTop scrollY={!sheetOpen}
+      className='conversation-scroll'
+      onTouchStart={() => { userTouchingRef.current = true }}
+      onTouchEnd={() => { userTouchingRef.current = false }}
+      onTouchCancel={() => { userTouchingRef.current = false }}
       onScroll={event => {
         const {scrollTop, scrollHeight} = event.detail
-        setAutoFollow(scrollHeight - scrollTop < 900)
-        if (scrollTarget) setScrollTarget('')
+        scrollHeightRef.current = scrollHeight
+        const vh = viewportHeightRef.current
+        const nearBottom = scrollHeight <= vh || (scrollHeight - scrollTop - vh) < 140
+        autoFollowRef.current = nearBottom
+        setAutoFollow(prev => (prev === nearBottom ? prev : nearBottom))
       }}>
-      <View className='conversation-content'>
+      <View id='conversation-content' className='conversation-content'>
         {snapshot.viewMode === 'trajectory'
           ? <TrajectoryView groups={snapshot.trajectoryGroups} summary={snapshot.trajectory}
             onSelectNode={setTrajectoryDetail} />
@@ -168,8 +298,13 @@ export default function ConversationPage() {
 
             {items.length === 0
               ? <View className='conversation-empty'>
-                <View className='empty-title'>{readOnly ? '暂无对话记录' : '开始一段新的对话'}</View>
-                {!readOnly && <View className='empty-text'>在下方描述你想构建的内容，Agent 会在你的工作区中执行。</View>}
+                <View className='empty-badge'><AppIcon name='whale' className='empty-whale' /></View>
+                <View className='empty-title'>{readOnly ? '暂无对话记录' : '随时下达下一步指令'}</View>
+                {!readOnly && <View className='empty-text'>
+                  {snapshot.speechAvailable
+                    ? '可直接提问、输入 / 触发技能，或按住右下角麦克风语音输入。'
+                    : '可直接提问，或输入 / 触发技能与命令。'}
+                </View>}
               </View>
               : items.map(item => {
                 const isHighlighted = highlight === item.id
@@ -181,21 +316,43 @@ export default function ConversationPage() {
                 }
                 if (item.kind === 'tool' || item.kind === 'status') {
                   return <View key={item.id} id={`item-${item.id}`}
-                    className={`tool-row ${item.isError ? 'tool-error' : ''} ${isHighlighted ? 'highlight' : ''}`}>
+                    className={`tool-row ${item.isError ? 'tool-error' : ''} ${isHighlighted ? 'highlight' : ''}`}
+                    onClick={() => setToolDetail({title: item.title, text: item.text || '无附带输出内容', isError: item.isError})}>
+                    <AppIcon name='tool' className='tool-icon' />
                     <Text className='tool-badge'>{item.title}</Text>
                     {item.text ? <Text className='tool-text'>{item.text}</Text> : null}
+                    <AppIcon name='chevronRight' className='tool-chevron' />
                   </View>
                 }
                 if (item.kind === 'reasoning') {
+                  const open = Boolean(expandedReasoning[item.id])
                   return <View key={item.id} id={`item-${item.id}`}
-                    className={`reasoning-row ${isHighlighted ? 'highlight' : ''}`}>
-                    <View className='reasoning-title'>思考</View>
-                    <View className='reasoning-text'>{item.text}</View>
+                    className={`reasoning-card ${open ? 'open' : ''} ${isHighlighted ? 'highlight' : ''}`}
+                    onClick={() => toggleReasoning(item.id)}>
+                    <View className='reasoning-head'>
+                      <AppIcon name='think' className='reasoning-icon' />
+                      <Text className='reasoning-title'>思考过程</Text>
+                      <Text className='reasoning-count'>{item.text.length} 字</Text>
+                      <AppIcon name={open ? 'chevronDown' : 'chevronRight'} className='reasoning-chevron' />
+                    </View>
+                    {open
+                      ? <View className='reasoning-text'>{item.text}</View>
+                      : <View className='reasoning-preview'>{item.text}</View>}
                   </View>
                 }
                 return <View key={item.id} id={`item-${item.id}`}
                   className={`message assistant-message ${isHighlighted ? 'highlight' : ''}`}>
-                  <View className='assistant-label'>DeepSeek{item.streaming ? ' · 生成中' : ''}</View>
+                  <View className='assistant-header'>
+                    <View className='assistant-label'>
+                      <Text className='assistant-name'>DeepSeek</Text>
+                      {item.streaming && <Text className='assistant-streaming'>生成中…</Text>}
+                    </View>
+                    {!item.streaming && item.text &&
+                      <Button className='assistant-copy' onClick={() => copyText(item.text, '已复制回复')}>
+                        <AppIcon name='copy' className='assistant-copy-icon' />
+                        <Text>复制</Text>
+                      </Button>}
+                  </View>
                   <View className='bubble assistant-bubble'><MarkdownMessage text={item.text} /></View>
                 </View>
               })}
@@ -212,15 +369,69 @@ export default function ConversationPage() {
       </View>
     </ScrollView>
 
+    <View className={`floating-controls ${snapshot.viewMode === 'conversation' && !autoFollow && items.length > 0 ? 'visible' : ''}`}>
+      {pendingInteractionCount > 0 &&
+        <Button className='pending-pill' onClick={scrollToBottom}>
+          <Text className='pending-pill-dot' />
+          <Text>{pendingInteractionCount} 项待确认 · 点击处理</Text>
+        </Button>}
+      <Button className='scroll-bottom-btn' aria-label='回到底部' onClick={scrollToBottom}>
+        <AppIcon name='arrowDown' className='scroll-bottom-icon' />
+      </Button>
+    </View>
+    </View>
+
+    {/* 审批与提问可能出现在长输出之后：吸底提醒不依赖滚动位置，避免用户错过。 */}
+    {pendingInteractionCount > 0 && activeSessionId && !readOnly &&
+      <View className='pending-bar'>
+        <View className='pending-bar-dot' />
+        <View className='pending-bar-text'>
+          {approvals.length > 0 ? `${approvals.length} 项等待审批` : ''}
+          {approvals.length > 0 && questions.length > 0 ? '，' : ''}
+          {questions.length > 0 ? `${questions.length} 个问题待回答` : ''}
+        </View>
+        <Button className='pending-bar-action' onClick={scrollToBottom}>去处理</Button>
+      </View>}
+
     {readOnly
       ? <View className='read-only-conversation'>此子会话仅供查看。</View>
       : <Composer snapshot={snapshot}
+        workspacePath={session?.cwd ?? workspace?.path}
+        workspaceTitle={workspace?.title}
+        onOpenFiles={activeSessionId && !snapshot.subagent ? () => { setShowFiles(true); appStore.listFiles() } : undefined}
         onAttach={activeSessionId && !snapshot.subagent && snapshot.capabilities.files ? () => setShowUpload(true) : undefined}
-        onConfigure={activeSessionId && !snapshot.subagent ? () => setShowConfig(true) : undefined} />}
+        onConfigureModel={activeSessionId && !snapshot.subagent ? () => setConfigMode('model') : undefined}
+        onConfigurePermission={activeSessionId && !snapshot.subagent ? () => setConfigMode('permission') : undefined} />}
 
-    {trajectoryDetail && <View className='sheet-mask' onClick={() => setTrajectoryDetail(null)}>
-      <View className='sheet-surface action-sheet' onClick={event => event.stopPropagation()}>
-        <View className='sheet-handle' />
+    {toolDetail &&
+      <BottomSheet onClose={() => setToolDetail(null)} sheetClassName='action-sheet'>
+        <View className='sheet-head'>
+          <View className='sheet-title'>{toolDetail.title}</View>
+          <Button className='sheet-close-pill' onClick={() => copyText(toolDetail.text)}>复制内容</Button>
+        </View>
+        <ScrollView scrollY className='action-scroll'>
+          <View className={`trajectory-detail-status ${toolDetail.isError ? 'failed' : ''}`}>
+            {toolDetail.isError ? '执行失败' : '工具详情'}
+          </View>
+          <View className='tool-detail-body'><Text userSelect>{toolDetail.text}</Text></View>
+        </ScrollView>
+        <Button className='sheet-close' onClick={() => setToolDetail(null)}>关闭</Button>
+      </BottomSheet>}
+
+    {textPreview &&
+      <BottomSheet onClose={() => setTextPreview(null)} sheetClassName='action-sheet'>
+        <View className='sheet-head'>
+          <View className='sheet-title'>{textPreview.title}</View>
+          <Button className='sheet-close-pill' onClick={() => copyText(textPreview.content)}>复制全文</Button>
+        </View>
+        <ScrollView scrollY scrollX className='action-scroll preview-scroll'>
+          <Text className='preview-code' userSelect>{textPreview.content}</Text>
+        </ScrollView>
+        <Button className='sheet-close' onClick={() => setTextPreview(null)}>关闭</Button>
+      </BottomSheet>}
+
+    {trajectoryDetail &&
+      <BottomSheet onClose={() => setTrajectoryDetail(null)} sheetClassName='action-sheet'>
         <View className='sheet-title'>{trajectoryDetail.title}</View>
         <ScrollView scrollY className='action-scroll'>
           <View className={`trajectory-detail-status ${trajectoryDetail.isError ? 'failed' : ''}`}>
@@ -230,13 +441,12 @@ export default function ConversationPage() {
         </ScrollView>
         <View className='sheet-actions'>
           <Button className='sheet-close' onClick={() => setTrajectoryDetail(null)}>完成</Button>
-          <Button className='sheet-close' onClick={() => {
+          <Button className='sheet-close primary' onClick={() => {
             setTrajectoryDetail(null)
             jumpToItem(trajectoryDetail.itemId)
           }}>在对话中定位</Button>
         </View>
-      </View>
-    </View>}
+      </BottomSheet>}
 
     {showUpload && <UploadPicker onClose={() => setShowUpload(false)} />}
 
@@ -260,14 +470,13 @@ export default function ConversationPage() {
       }} />}
 
     {showFiles &&
-      <FileWorkspace snapshot={snapshot} actions={{
+      <FileWorkspace snapshot={snapshot} workspacePath={session?.cwd ?? workspace?.path} actions={{
         openDirectory: path => appStore.listFiles(path),
         openFile: async path => {
           const result = await appStore.downloadFile(path)
           if (!result) return
           if (result.kind === 'text') {
-            Taro.showModal({title: path.split('/').pop() ?? path, content: result.preview,
-              showCancel: false, confirmText: '关闭'})
+            setTextPreview({title: path.split('/').pop() ?? path, content: result.preview})
             return
           }
           try {
@@ -282,16 +491,15 @@ export default function ConversationPage() {
         close: () => { appStore.closeDiff(); setShowFiles(false) },
       }} />}
 
-    {showConfig &&
-      <SessionConfigSheet snapshot={snapshot} actions={{
+    {configMode &&
+      <SessionConfigSheet snapshot={snapshot} mode={configMode} actions={{
         selectModel: (provider, model, effort) => appStore.selectModel(provider, model, effort),
         selectPermission: value => appStore.selectPermission(value),
-        close: () => setShowConfig(false),
+        close: () => setConfigMode(null),
       }} />}
 
-    {renameOpen && <View className='sheet-mask' onClick={() => setRenameOpen(false)}>
-      <View className='sheet-surface action-sheet' onClick={event => event.stopPropagation()}>
-        <View className='sheet-handle' />
+    {renameOpen &&
+      <BottomSheet onClose={() => setRenameOpen(false)} sheetClassName='action-sheet'>
         <View className='sheet-title'>重命名会话</View>
         <Input className='rename-input' value={renameValue} focus
           placeholder='会话名称' placeholderClass='custom-placeholder'
@@ -302,40 +510,45 @@ export default function ConversationPage() {
             if (activeSessionId && appStore.renameSession(activeSessionId, renameValue)) setRenameOpen(false)
           }}>保存</Button>
         </View>
-      </View>
-    </View>}
+      </BottomSheet>}
 
-    {showActions && <View className='sheet-mask' onClick={() => setShowActions(false)}>
-      <View className='sheet-surface action-sheet' onClick={event => event.stopPropagation()}>
-        <View className='sheet-handle' />
+    {showActions &&
+      <BottomSheet onClose={() => setShowActions(false)} sheetClassName='action-sheet'>
         <View className='sheet-title'>{title}</View>
         <ScrollView scrollY className='action-scroll'>
           {activeSessionId && <>
             <Button className='action-row' onClick={() => {
-              setShowActions(false); setShowFiles(true); appStore.listFiles()
-            }}>工作区文件</Button>
-            <Button className='action-row' onClick={() => {
-              setShowActions(false); setWorkTab('tasks'); appStore.requestTasks(); appStore.requestGoal()
-            }}>任务与目标</Button>
-            {(snapshot.capabilities.team || snapshot.capabilities.subagents) &&
-              <Button className='action-row' onClick={openTeam}>{snapshot.capabilities.team ? 'Agent 团队' : '子会话'}</Button>}
-            <Button className='action-row' onClick={() => {
               if (appStore.togglePinned(activeSessionId)) setShowActions(false)
-            }}>置顶 / 取消置顶</Button>
-            <Button className='action-row' onClick={renameCurrent}>重命名</Button>
-            <Button className='action-row danger' onClick={archiveCurrent}>归档会话</Button>
+            }}>
+              <AppIcon name='pin' className='action-row-icon' />
+              <Text>{pinned ? '取消置顶' : '置顶会话'}</Text>
+            </Button>
+            <Button className='action-row' onClick={renameCurrent}>
+              <AppIcon name='edit' className='action-row-icon' />
+              <Text>重命名</Text>
+            </Button>
           </>}
           {snapshot.capabilities.schedule &&
             <Button className='action-row' onClick={() => {
               setShowActions(false); setWorkTab('schedule'); appStore.requestSchedules()
-            }}>定时任务</Button>}
+            }}>
+              <AppIcon name='schedule' className='action-row-icon' />
+              <Text>定时任务</Text>
+            </Button>}
           {snapshot.capabilities.plugins &&
             <Button className='action-row' onClick={() => {
               setShowActions(false); setWorkTab('plugins'); appStore.requestPlugins()
-            }}>插件</Button>}
+            }}>
+              <AppIcon name='plugin' className='action-row-icon' />
+              <Text>插件管理</Text>
+            </Button>}
+          {activeSessionId &&
+            <Button className='action-row danger' onClick={archiveCurrent}>
+              <AppIcon name='archive' className='action-row-icon' />
+              <Text>归档会话</Text>
+            </Button>}
         </ScrollView>
         <Button className='sheet-close' onClick={() => setShowActions(false)}>取消</Button>
-      </View>
-    </View>}
+      </BottomSheet>}
   </View>
 }

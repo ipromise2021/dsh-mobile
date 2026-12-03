@@ -26,7 +26,7 @@
 .node-title { flex: 1; min-width: 0; overflow: hidden; color: var(--text); font-size: calc(23px * var(--font-scale)); text-overflow: ellipsis; white-space: nowrap; }
 .node-time { color: var(--subtle); font-size: calc(18px * var(--font-scale)); font-variant-numeric: tabular-nums; }
 .node-preview { margin-top: 6px; overflow: hidden; color: var(--muted); font-size: calc(21px * var(--font-scale)); line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
-.node-disclosure { flex: none; color: var(--subtle); font-size: calc(28px * var(--font-scale)); }
+.node-disclosure-icon { flex: none; width: 22px; height: 22px; color: var(--subtle); }
 .trajectory-node.error .node-title { color: var(--danger); }
 .trajectory-node.error .node-kind { color: var(--danger); background: #ff6b611f; }
 .trajectory-empty { padding: 70px 40px; text-align: center; }

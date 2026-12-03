@@ -9,5 +9,11 @@ export default defineConfig<'webpack5'>({
   plugins: [],
   framework: 'react',
   compiler: 'webpack5',
+  copy: {
+    patterns: [
+      { from: 'src/theme.json', to: 'dist/theme.json' },
+    ],
+    options: {},
+  },
   mini: {postcss: {pxtransform: {enable: true}}},
 })

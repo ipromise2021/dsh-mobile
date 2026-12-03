@@ -1,6 +1,14 @@
 import {Button, ScrollView, Text, View} from '@tarojs/components'
+import Taro from '@tarojs/taro'
 import type {AppSnapshot} from '../store/app-store'
-import {resolveReasoningEffort, type ModelItem} from '../domain/session-config'
+import {
+  isFullAccessPermission, permissionDisplayLabel, resolveReasoningEffort, type ModelItem, type PermissionOption,
+} from '../domain/session-config'
+import AppIcon from './AppIcon'
+import BottomSheet from './BottomSheet'
+import './SessionConfigSheet.scss'
+
+export type ConfigSheetMode = 'model' | 'permission' | 'all'
 
 export interface SessionConfigActions {
   selectModel(provider: string, model: string, reasoningEffort: string | null): void
@@ -9,18 +17,42 @@ export interface SessionConfigActions {
 }
 
 export default function SessionConfigSheet({
-  snapshot, actions,
-}: {snapshot: AppSnapshot; actions: SessionConfigActions}) {
+  snapshot, mode = 'all', actions,
+}: {
+  snapshot: AppSnapshot
+  mode?: ConfigSheetMode
+  actions: SessionConfigActions
+}) {
   const catalog = snapshot.modelCatalog
   const permissions = snapshot.permissions
+  const showModel = mode === 'model' || mode === 'all'
+  const showPermission = mode === 'permission' || mode === 'all'
+  const sheetTitle = mode === 'model' ? '选择模型' : mode === 'permission' ? '工作权限' : '会话配置'
 
-  return <View className='sheet-mask' onClick={actions.close}>
-    <View className='sheet-surface config-sheet' onClick={event => event.stopPropagation()}>
-      <View className='sheet-handle' />
-      <View className='sheet-title'>会话配置</View>
-      <ScrollView scrollY className='config-scroll'>
+  const handlePermissionSelect = async (option: PermissionOption) => {
+    const alreadySelected = permissions?.currentValue === option.value
+    if (!alreadySelected && isFullAccessPermission(option.value, option.name)) {
+      const result = await Taro.showModal({
+        title: '开启完全权限？',
+        content: '开启后 Agent 可在不受工作区沙箱限制的情况下读写系统文件并执行命令，请确认信任当前操作。',
+        confirmText: '确认开启',
+        confirmColor: '#e05b52',
+        cancelText: '取消',
+      })
+      if (!result.confirm) return
+    }
+    actions.selectPermission(option.value)
+    if (mode === 'permission') actions.close()
+  }
 
-        <View className='config-section-title'>模型</View>
+  return <BottomSheet onClose={actions.close} sheetClassName='config-sheet'>
+    <View className='sheet-head'>
+      <View className='sheet-title'>{sheetTitle}</View>
+      <Button className='sheet-close-pill' onClick={actions.close}>完成</Button>
+    </View>
+    <ScrollView scrollY className='config-scroll'>
+      {showModel && <>
+        {mode === 'all' && <View className='config-section-title'>模型</View>}
         {!catalog && <View className='config-hint'>宿主尚未返回模型目录。</View>}
         {catalog && !catalog.routable && <View className='config-hint'>当前宿主不可路由模型，沿用会话默认值。</View>}
         {catalog?.groups.map(group =>
@@ -33,7 +65,7 @@ export default function SessionConfigSheet({
                 <Button className={`config-option ${selected ? 'selected' : ''}`} disabled={!catalog.routable}
                   onClick={() => actions.selectModel(group.id, model.id, effort)}>
                   <Text className='config-option-label'>{model.name}</Text>
-                  {selected && <Text className='config-selected'>✓</Text>}
+                  {selected && <AppIcon name='check' className='config-selected-icon' />}
                 </Button>
                 {selected && model.reasoning && model.reasoning.efforts.length > 0 &&
                   <View className='config-efforts' aria-label='思考等级'>
@@ -45,36 +77,44 @@ export default function SessionConfigSheet({
               </View>
             })}
           </View>)}
+      </>}
 
-        <View className='config-section-title'>权限</View>
+      {showPermission && <>
+        {mode === 'all' && <View className='config-section-title'>权限</View>}
         {!permissions && <View className='config-hint'>宿主尚未返回权限选项。</View>}
-        {permissions?.options.map(option =>
-          <View key={option.value}
-            className={`config-option ${permissions.currentValue === option.value ? 'selected' : ''}`}
-            onClick={() => actions.selectPermission(option.value)}>
+        {permissions?.options.map(option => {
+          const fullAccess = isFullAccessPermission(option.value, option.name)
+          const selected = permissions.currentValue === option.value
+          const label = permissionDisplayLabel(option.value, permissions.options) ?? option.name
+          return <View key={option.value}
+            className={`config-option ${selected ? 'selected' : ''} ${fullAccess ? 'full-access' : ''}`}
+            onClick={() => void handlePermissionSelect(option)}>
             <View className='config-option-main'>
-              <View className='config-option-label'>{option.name}</View>
+              <View className='config-option-title-row'>
+                <View className='config-option-label'>{label}</View>
+                {fullAccess && <Text className='config-danger-badge'>高风险 · 无沙箱</Text>}
+              </View>
               {option.description ? <View className='config-option-detail'>{option.description}</View> : null}
             </View>
-            {permissions.currentValue === option.value && <Text className='config-selected'>✓</Text>}
-          </View>)}
+            {selected && <AppIcon name='check' className='config-selected-icon' />}
+          </View>
+        })}
+      </>}
 
-        {snapshot.presets && snapshot.presets.items.length > 0 &&
-          <><View className='config-section-title'>Agent 预设</View>
-          {snapshot.presets.items.map(preset =>
-            <View key={preset.id} className={`config-option ${preset.broken ? 'broken' : ''}`}>
-              <View className='config-option-main'>
-                <View className='config-option-label'>{preset.name}</View>
-                {preset.broken
-                  ? <View className='config-option-detail danger'>不可用：{preset.brokenReason ?? '缺少依赖'}</View>
-                  : preset.id === snapshot.presets?.defaultId
-                    ? <View className='config-option-detail'>默认</View> : null}
-              </View>
-            </View>)}</>}
+      {mode === 'all' && snapshot.presets && snapshot.presets.items.length > 0 &&
+        <><View className='config-section-title'>Agent 预设</View>
+        {snapshot.presets.items.map(preset =>
+          <View key={preset.id} className={`config-option ${preset.broken ? 'broken' : ''}`}>
+            <View className='config-option-main'>
+              <View className='config-option-label'>{preset.name}</View>
+              {preset.broken
+                ? <View className='config-option-detail danger'>不可用：{preset.brokenReason ?? '缺少依赖'}</View>
+                : preset.id === snapshot.presets?.defaultId
+                  ? <View className='config-option-detail'>默认</View> : null}
+            </View>
+          </View>)}</>}
 
-        <View className='config-note'>配置写入以宿主回执为准，切换后界面会按返回值刷新。</View>
-      </ScrollView>
-      <Button className='sheet-close' onClick={actions.close}>完成</Button>
-    </View>
-  </View>
+      <View className='config-note'>切换以宿主回执为准，生效后自动刷新。</View>
+    </ScrollView>
+  </BottomSheet>
 }
