@@ -45,6 +45,7 @@ export interface SessionSummary {
   running: boolean
   blank: boolean
   cwd?: string
+  agentPreset?: string
 }
 
 export interface QuestionOption { label: string; description?: string }

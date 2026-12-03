@@ -4,6 +4,7 @@ import Taro from '@tarojs/taro'
 import {appStore} from '../store/instance'
 import type {AppSnapshot} from '../store/app-store'
 import {formatCompactTokens} from '../domain/stats'
+import {uploadProgress} from '../domain/files'
 import {isFullAccessPermission, permissionDisplayLabel} from '../domain/session-config'
 import {
   activeSlashToken, commandIsImmediate, commandSubmitRequest, commandToDraft, filterCommands,
@@ -40,7 +41,14 @@ export default function Composer({
     [groups, token, slashDismissed],
   )
 
+  const uploads = snapshot.uploads.map((item, index) => ({item, index}))
+  const hasUploading = uploads.some(({item}) =>
+    item.status === 'opening' || item.status === 'uploading' || item.status === 'committing')
   const send = () => {
+    if (hasUploading) {
+      void Taro.showToast({title: '附件仍在上传中，请稍候', icon: 'none'})
+      return
+    }
     if (!draft.trim() || sending) return
     appStore.sendText(draft)
   }
@@ -56,9 +64,6 @@ export default function Composer({
     appStore.setDraft(commandToDraft(item))
   }
 
-  const readyUploads = snapshot.uploads
-    .map((item, index) => ({item, index}))
-    .filter(entry => entry.item.status === 'ready')
   const permission = permissionDisplayLabel(permissions?.currentValue, permissions?.options ?? [])
   const fullAccess = isFullAccessPermission(permissions?.currentValue, permission)
   const modelItem = snapshot.modelCatalog?.groups.find(group => group.id === model?.provider)
@@ -103,18 +108,31 @@ export default function Composer({
       </View>}
 
     <View className={`composer ${focused ? 'focused' : ''}`}>
-      {readyUploads.length > 0 &&
+      {uploads.length > 0 &&
         <View className='attachment-strip'>
-          {readyUploads.map(({item, index}) =>
-            <View key={`${item.name}-${item.receiptId ?? index}`} className='attachment-chip'>
+          {uploads.map(({item, index}) => {
+            const isError = item.status === 'error'
+            const isReady = item.status === 'ready'
+            const statusText = isReady
+              ? `${Math.max(1, Math.round(item.size / 1024))} KB`
+              : isError
+                ? (item.error || '上传失败')
+                : item.status === 'committing'
+                  ? '校验中…'
+                  : item.status === 'uploading'
+                    ? `${uploadProgress(item)}%`
+                    : '准备中…'
+            return <View key={`${item.name}-${item.receiptId ?? index}`}
+              className={`attachment-chip ${isError ? 'error' : isReady ? '' : 'uploading'}`}>
               <View className='attachment-name'>{item.name}</View>
-              <View className='attachment-size'>{Math.max(1, Math.round(item.size / 1024))} KB</View>
+              <View className='attachment-size'>{statusText}</View>
               <Button className='attachment-remove' aria-label={`移除 ${item.name}`}
                 onClick={() => appStore.removeUpload(index)}>
                 <AppIcon name='close' className='attachment-remove-icon' />
               </Button>
-            </View>)}
-          {readyUploads.length > 1 &&
+            </View>
+          })}
+          {uploads.length > 1 &&
             <View className='attachment-clear' onClick={() => appStore.clearUploads()}>全部清除</View>}
         </View>}
 
@@ -169,7 +187,7 @@ export default function Composer({
           {snapshot.speechAvailable && !snapshot.subagent &&
             <VoiceInput disabled={!connected || sending || snapshot.transcribing} />}
           <Button className={running ? 'queue-button' : 'send-button'} aria-label={running ? '加入队列' : '发送消息'}
-            disabled={!draft.trim() || sending} onClick={send}>
+            disabled={!draft.trim() || sending || hasUploading} onClick={send}>
             {running ? <Text>排队</Text> : <AppIcon name='send' className='composer-btn-icon' />}
           </Button>
           {running &&

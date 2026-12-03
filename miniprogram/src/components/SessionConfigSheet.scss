@@ -14,6 +14,7 @@
 .config-option-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .config-option-label { color: var(--text); font-size: calc(25px * var(--font-scale)); }
 .config-danger-badge { padding: 3px 10px; border-radius: 999px; color: var(--warning); font-size: calc(18px * var(--font-scale)); font-weight: 600; background: rgba(245, 158, 11, 0.16); }
+.config-default-badge { padding: 3px 10px; border-radius: 999px; color: var(--accent); font-size: calc(18px * var(--font-scale)); font-weight: 600; background: var(--primary-soft); }
 .config-option-detail { margin-top: 4px; color: var(--muted); font-size: calc(21px * var(--font-scale)); }
 .config-option-detail.danger { color: var(--danger); }
 .config-selected-icon { width: 26px; height: 26px; color: var(--success); }

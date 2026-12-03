@@ -9,11 +9,12 @@ import Composer from '../../components/Composer'
 import TrajectoryView from '../../components/TrajectoryView'
 import SessionConfigSheet, {type ConfigSheetMode} from '../../components/SessionConfigSheet'
 import FileWorkspace from '../../components/FileWorkspace'
-import UploadPicker from '../../components/UploadPicker'
 import WorkPanels from '../../components/WorkPanels'
 import {ApprovalCard, QuestionCard} from '../../components/InteractionCards'
 import logoMiniapp from '../../assets/logo-miniapp.png'
+import {pickAndUploadAttachments} from '../../platform/upload'
 import {fileKind} from '../../domain/files'
+import {presetDisplayName} from '../../domain/session-config'
 import {taskProgress} from '../../domain/session-tasks'
 import type {SubagentEntry} from '../../domain/team'
 import type {TrajectoryNode} from '../../domain/trajectory'
@@ -44,7 +45,6 @@ export default function ConversationPage() {
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameValue, setRenameValue] = useState('')
   const [showFiles, setShowFiles] = useState(false)
-  const [showUpload, setShowUpload] = useState(false)
   const [workTab, setWorkTab] = useState<'tasks' | 'team' | 'schedule' | 'plugins' | null>(null)
   const [trajectoryDetail, setTrajectoryDetail] = useState<TrajectoryNode | null>(null)
   const [toolDetail, setToolDetail] = useState<{title: string; text: string; isError?: boolean} | null>(null)
@@ -141,7 +141,7 @@ export default function ConversationPage() {
   const progress = taskProgress(snapshot.tasks)
   const changesCount = snapshot.changes?.total ?? 0
   const sheetOpen = Boolean(
-    configMode || showActions || renameOpen || showFiles || showUpload
+    configMode || showActions || renameOpen || showFiles
     || workTab || trajectoryDetail || toolDetail || textPreview,
   )
 
@@ -221,18 +221,43 @@ export default function ConversationPage() {
     setExpandedReasoning(current => ({...current, [id]: !current[id]}))
   }
 
+  const presetLabel = presetDisplayName(snapshot.sessionPreset.agentPreset, snapshot.presets)
+  const canOpenPreset = Boolean(presetLabel && (snapshot.sessionPreset.canSelect || (snapshot.presets?.items.length ?? 0) > 0))
+
   return <View className={`conversation-page theme-${snapshot.theme}`} style={layout}>
     <View className='conversation-header'>
       <Button className='nav-circle-button' aria-label={teamOrigin ? '返回团队' : '返回'} onClick={back}>
         <AppIcon name='back' />
       </Button>
-      <View className='header-title' onClick={scrollToTop}>
-        <View className='conversation-title'>{title}</View>
+      <View className='header-title'>
+        <View className='conversation-title' onClick={scrollToTop}>{title}</View>
         <View className='conversation-status'>
-          {snapshot.running
-            ? <><Text className='running-dot' /> 思考执行中 {elapsed && <Text className='elapsed'>{elapsed}</Text>}</>
-            : <><Text className={`status-dot-sm ${snapshot.connected ? 'online' : ''}`} />
-              {snapshot.connected ? '已连接' : '未连接'}</>}
+          <View className='status-conn' onClick={scrollToTop}>
+            {snapshot.running
+              ? <><Text className='running-dot' /> <Text>思考执行中</Text> {elapsed && <Text className='elapsed'>{elapsed}</Text>}</>
+              : <><Text className={`status-dot-sm ${snapshot.connected ? 'online' : ''}`} />
+                <Text>{snapshot.connected ? '已连接' : '未连接'}</Text></>}
+          </View>
+          {presetLabel && (
+            canOpenPreset
+              ? <View
+                  className={`header-preset ${snapshot.sessionPreset.canSelect ? 'interactive' : 'inspectable'}`}
+                  onClick={event => {
+                    event.stopPropagation()
+                    setConfigMode('preset')
+                  }}>
+                  <Text className='header-preset-sep'>·</Text>
+                  <Text className='header-preset-text'>
+                    {snapshot.sessionPreset.saving ? '切换中…' : presetLabel}
+                  </Text>
+                  {snapshot.sessionPreset.canSelect &&
+                    <AppIcon name='chevronDown' className='header-preset-arrow' />}
+                </View>
+              : <View className='header-preset'>
+                  <Text className='header-preset-sep'>·</Text>
+                  <Text className='header-preset-text'>{presetLabel}</Text>
+                </View>
+          )}
         </View>
       </View>
       {!snapshot.subagent &&
@@ -400,7 +425,7 @@ export default function ConversationPage() {
         workspacePath={session?.cwd ?? workspace?.path}
         workspaceTitle={workspace?.title}
         onOpenFiles={activeSessionId && !snapshot.subagent ? () => { setShowFiles(true); appStore.listFiles() } : undefined}
-        onAttach={activeSessionId && !snapshot.subagent && snapshot.capabilities.files ? () => setShowUpload(true) : undefined}
+        onAttach={activeSessionId && !snapshot.subagent && snapshot.capabilities.files ? () => { void pickAndUploadAttachments() } : undefined}
         onConfigureModel={activeSessionId && !snapshot.subagent ? () => setConfigMode('model') : undefined}
         onConfigurePermission={activeSessionId && !snapshot.subagent ? () => setConfigMode('permission') : undefined} />}
 
@@ -449,8 +474,6 @@ export default function ConversationPage() {
         </View>
       </BottomSheet>}
 
-    {showUpload && <UploadPicker onClose={() => setShowUpload(false)} />}
-
     {workTab &&
       <WorkPanels tab={workTab} snapshot={snapshot} actions={{
         refresh: () => {
@@ -496,6 +519,7 @@ export default function ConversationPage() {
       <SessionConfigSheet snapshot={snapshot} mode={configMode} actions={{
         selectModel: (provider, model, effort) => appStore.selectModel(provider, model, effort),
         selectPermission: value => appStore.selectPermission(value),
+        selectPreset: presetId => appStore.selectSessionAgentPreset(presetId),
         close: () => setConfigMode(null),
       }} />}
 

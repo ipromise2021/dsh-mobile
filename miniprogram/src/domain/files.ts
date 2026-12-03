@@ -123,3 +123,21 @@ export function fileKind(name: string, mediaType?: string): FileKind {
 export function canPreviewInline(kind: FileKind): boolean {
   return kind === 'image' || kind === 'pdf' || kind === 'code'
 }
+
+/** 规范化微信临时文件/图片名称，隐藏 tmp_ 哈希名并保留真实扩展名。 */
+export function normalizeAttachmentName(
+  rawName: string | undefined,
+  path: string,
+  kind: 'image' | 'file',
+  index: number,
+): string {
+  const trimmed = rawName?.trim()
+  const baseFromPath = path.split(/[\\/]/).pop()?.split(/[?#]/)[0]?.trim() ?? ''
+  const candidate = trimmed || baseFromPath
+  const ext = safeExtension(candidate) || safeExtension(baseFromPath) || (kind === 'image' ? 'jpg' : 'bin')
+  const looksLikeTemp = !candidate
+    || /^tmp[_-]/i.test(candidate)
+    || /^[0-9a-f]{16,}(\.[a-z0-9]+)?$/i.test(candidate)
+  if (!looksLikeTemp) return candidate
+  return kind === 'image' ? `照片_${index + 1}.${ext}` : `文件_${index + 1}.${ext}`
+}

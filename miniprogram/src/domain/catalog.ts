@@ -93,6 +93,7 @@ export function parseSessions(items: unknown[]): SessionSummary[] {
       running: value.running === true,
       blank: value.blank === true,
       cwd: stringValue(value.cwd),
+      agentPreset: stringValue(values?.agentPreset) ?? stringValue(value.agentPreset),
     }]
   })
 }

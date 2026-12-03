@@ -2,17 +2,19 @@ import {Button, ScrollView, Text, View} from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import type {AppSnapshot} from '../store/app-store'
 import {
-  isFullAccessPermission, permissionDisplayLabel, resolveReasoningEffort, type ModelItem, type PermissionOption,
+  isFullAccessPermission, permissionDisplayLabel, presetCompactDescription, presetDisplayName,
+  resolveReasoningEffort, type AgentPreset, type ModelItem, type PermissionOption,
 } from '../domain/session-config'
 import AppIcon from './AppIcon'
 import BottomSheet from './BottomSheet'
 import './SessionConfigSheet.scss'
 
-export type ConfigSheetMode = 'model' | 'permission' | 'all'
+export type ConfigSheetMode = 'model' | 'permission' | 'preset' | 'all'
 
 export interface SessionConfigActions {
   selectModel(provider: string, model: string, reasoningEffort: string | null): void
   selectPermission(value: string): void
+  selectPreset?(presetId: string): void
   close(): void
 }
 
@@ -25,9 +27,15 @@ export default function SessionConfigSheet({
 }) {
   const catalog = snapshot.modelCatalog
   const permissions = snapshot.permissions
+  const presets = snapshot.presets
+  const sessionPreset = snapshot.sessionPreset
   const showModel = mode === 'model' || mode === 'all'
   const showPermission = mode === 'permission' || mode === 'all'
-  const sheetTitle = mode === 'model' ? '选择模型' : mode === 'permission' ? '工作权限' : '会话配置'
+  const showPreset = mode === 'preset' || mode === 'all'
+  const sheetTitle = mode === 'model' ? '选择模型'
+    : mode === 'permission' ? '工作权限'
+      : mode === 'preset' ? '预设模式'
+        : '会话配置'
 
   const handlePermissionSelect = async (option: PermissionOption) => {
     const alreadySelected = permissions?.currentValue === option.value
@@ -101,18 +109,35 @@ export default function SessionConfigSheet({
         })}
       </>}
 
-      {mode === 'all' && snapshot.presets && snapshot.presets.items.length > 0 &&
-        <><View className='config-section-title'>Agent 预设</View>
-        {snapshot.presets.items.map(preset =>
-          <View key={preset.id} className={`config-option ${preset.broken ? 'broken' : ''}`}>
+      {showPreset && <>
+        {mode === 'all' && <View className='config-section-title'>预设模式</View>}
+        {(!presets || presets.items.length === 0) && <View className='config-hint'>宿主尚未返回预设模式列表。</View>}
+        {mode === 'preset' && sessionPreset.locked &&
+          <View className='config-hint'>当前会话已开始，预设模式已锁定（只读）。</View>}
+        {presets?.items.map((preset: AgentPreset) => {
+          const selected = preset.id === sessionPreset.agentPreset
+          const selectable = sessionPreset.canSelect && !preset.broken && Boolean(actions.selectPreset)
+          const label = presetDisplayName(preset.id, presets) ?? preset.name
+          const desc = presetCompactDescription(preset)
+          return <Button key={preset.id}
+            disabled={preset.broken}
+            className={`config-option ${selected ? 'selected' : ''} ${preset.broken ? 'broken' : ''}`}
+            onClick={() => {
+              if (!selectable) return
+              actions.selectPreset?.(preset.id)
+              if (mode === 'preset') actions.close()
+            }}>
             <View className='config-option-main'>
-              <View className='config-option-label'>{preset.name}</View>
-              {preset.broken
-                ? <View className='config-option-detail danger'>不可用：{preset.brokenReason ?? '缺少依赖'}</View>
-                : preset.id === snapshot.presets?.defaultId
-                  ? <View className='config-option-detail'>默认</View> : null}
+              <View className='config-option-title-row'>
+                <View className='config-option-label'>{label}</View>
+                {preset.id === presets.defaultId && <Text className='config-default-badge'>默认</Text>}
+              </View>
+              <View className={`config-option-detail ${preset.broken ? 'danger' : ''}`}>{desc}</View>
             </View>
-          </View>)}</>}
+            {selected && <AppIcon name='check' className='config-selected-icon' />}
+          </Button>
+        })}
+      </>}
 
       <View className='config-note'>切换以宿主回执为准，生效后自动刷新。</View>
     </ScrollView>

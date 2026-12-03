@@ -6,14 +6,16 @@ import {
 import { GatewayConnection, type ConnectionState, type SocketLike } from '../gateway/connection'
 import {
   REQUESTS, approvalResponse, archiveSession, createRequestId, createSession, historyRequest,
-  messageRequest, questionAnswer, questionCancel, renameSession, searchRequest, sessionCancel,
+  messageRequest, questionAnswer, questionCancel, renameSession, searchRequest,
+  selectAgentPresetRequest, sessionAgentPresetRequest, sessionCancel,
   setSessionPinned, subscribeRequest,
   type QuestionAnswerInput,
 } from '../gateway/requests'
 import {
   commandExecute, commandsRequest, parseCommands, parseModels, parsePermissionOptions,
   parsePresets, permissionRequest, selectModel,
-  type ModelCatalog, type PresetCatalog, type SessionPermissions, type SlashCommandGroup,
+  type ModelCatalog, type PresetCatalog, type SessionPermissions,
+  type SessionPresetState, type SlashCommandGroup,
 } from '../domain/session-config'
 import { applyPinned, applyRenamed, parseArchived, parsePinned } from '../domain/catalog'
 import { mergeSessionStats, type SessionStatsState } from '../domain/stats'
@@ -100,6 +102,7 @@ export interface AppSnapshot {
   modelCatalog: ModelCatalog | null
   permissions: SessionPermissions | null
   presets: PresetCatalog | null
+  sessionPreset: SessionPresetState
   trajectory: TrajectorySummary | null
   trajectoryGroups: TrajectoryGroup[]
   viewMode: 'conversation' | 'trajectory'
@@ -168,6 +171,17 @@ export class AppStore {
   private modelCatalog: ModelCatalog | null = null
   private permissions: SessionPermissions | null = null
   private presets: PresetCatalog | null = null
+  private defaultAgentPreset: string | null = null
+  private draftAgentPreset: string | null = null
+  private sessionAgentPresetId: string | null = null
+  private sessionPresetLocked = false
+  private sessionPresetKnown = false
+  private sessionPresetSaving = false
+  private pendingPresetQueryId: string | null = null
+  private pendingPresetSelectId: string | null = null
+  private sessionPresetSeq = -1
+  private sessionPresetRevision = 0
+  private lockedPresetSessions = new Set<string>()
   private viewMode: 'conversation' | 'trajectory' = 'conversation'
   private commandGroups: SlashCommandGroup[] = []
   private files: FileEntry[] = []
@@ -271,6 +285,7 @@ export class AppStore {
         modelCatalog: this.modelCatalog,
         permissions: this.permissions,
         presets: this.presets,
+        sessionPreset: this.buildSessionPresetState(),
         trajectory: this.conversation.items.length > 0
           ? summarizeTrajectory(this.conversation.items) : null,
         trajectoryGroups: buildTrajectory(this.conversation.items),
@@ -339,6 +354,8 @@ export class AppStore {
     if (this.connection.state === 'connected') {
       this.connection.send(REQUESTS.workspaces())
       this.connection.send(REQUESTS.sessions())
+      this.connection.send(REQUESTS.agentPresets())
+      this.connection.send(REQUESTS.defaults())
       if (this.selectedSessionId) this.openSession(this.selectedSessionId)
       return
     }
@@ -362,6 +379,8 @@ export class AppStore {
       this.hostVersion = resolveHostVersion(frame)
       this.connection.send(REQUESTS.workspaces())
       this.connection.send(REQUESTS.sessions())
+      this.connection.send(REQUESTS.agentPresets())
+      this.connection.send(REQUESTS.defaults())
       if (this.selectedSessionId) this.openSession(this.selectedSessionId)
       this.requestSpeechCatalog()
       this.emit()
@@ -627,6 +646,69 @@ export class AppStore {
       return
     }
 
+    if (kind === 'defaults') {
+      const preset = stringValue(frame.agentPreset)
+      if (preset !== undefined) this.defaultAgentPreset = preset || null
+      this.emit()
+      return
+    }
+
+    if (kind === 'session-agent-preset') {
+      const requestId = stringValue(frame.requestId)
+      if (sessionId && sessionId !== this.selectedSessionId) return
+      if (requestId && this.pendingPresetQueryId && requestId !== this.pendingPresetQueryId) return
+      this.pendingPresetQueryId = null
+      const previous = this.sessionAgentPresetId
+      const locked = frame.locked === true || (sessionId ? this.lockedPresetSessions.has(sessionId) : false)
+      if (sessionId && locked) this.lockedPresetSessions.add(sessionId)
+      this.sessionPresetLocked = locked
+      const known = typeof frame.locked === 'boolean'
+        && (frame.agentPreset == null || Boolean(stringValue(frame.agentPreset)?.trim()))
+      this.sessionPresetKnown = known
+      const nextPreset = stringValue(frame.agentPreset)?.trim() || null
+      if (known && nextPreset) this.sessionAgentPresetId = nextPreset
+      if (previous !== this.sessionAgentPresetId && this.selectedSessionId && !this.subagent) {
+        this.connection.send(commandsRequest(this.selectedSessionId, 'zh-CN'))
+      }
+      this.emit()
+      return
+    }
+
+    if (kind === 'select-agent-preset') {
+      const requestId = stringValue(frame.requestId)
+      if (sessionId && sessionId !== this.selectedSessionId) return
+      if (requestId && this.pendingPresetSelectId && requestId !== this.pendingPresetSelectId) return
+      this.pendingPresetSelectId = null
+      this.sessionPresetSaving = false
+      const nextPreset = stringValue(frame.agentPreset)?.trim() || null
+      if (nextPreset) {
+        this.sessionPresetRevision += 1
+        this.sessionAgentPresetId = nextPreset
+      }
+      if (this.selectedSessionId && !this.subagent) {
+        this.connection.send(commandsRequest(this.selectedSessionId, 'zh-CN'))
+      }
+      this.emit()
+      return
+    }
+
+    if (kind === 'session-agent-preset-updated' && sessionId) {
+      if (frame.locked === true) this.lockedPresetSessions.add(sessionId)
+      if (sessionId !== this.selectedSessionId) return
+      if (frame.locked === true) this.sessionPresetLocked = true
+      const seq = typeof frame.seq === 'number' ? frame.seq : null
+      if (seq !== null && seq <= this.sessionPresetSeq) return
+      if (seq !== null) this.sessionPresetSeq = seq
+      const nextPreset = stringValue(frame.agentPreset)?.trim() || null
+      if (nextPreset) {
+        this.sessionPresetRevision += 1
+        this.sessionAgentPresetId = nextPreset
+        if (!this.subagent) this.connection.send(commandsRequest(sessionId, 'zh-CN'))
+      }
+      this.emit()
+      return
+    }
+
     if ((kind === 'session-stats' || kind === 'context-usage') && (!sessionId || sessionId === this.selectedSessionId)) {
       const next = mergeSessionStats(this.sessionStats, frame)
       if (next !== this.sessionStats) {
@@ -689,17 +771,26 @@ export class AppStore {
       const pending = this.pendingCreate
       if (createdId && pending && requestId === pending.requestId) {
         this.endSend()
+        const chosenPreset = this.draftAgentPreset ?? this.defaultAgentPreset ?? this.presets?.defaultId ?? null
+        this.draftAgentPreset = null
         const draft = this.drafts.get(null)
         if (draft) this.drafts.set(createdId, draft)
         this.drafts.delete(null)
         if (this.pendingTranscript?.sessionId === null) this.pendingTranscript.sessionId = createdId
-        if (this.selectedSessionId === null) this.selectSession(createdId)
+        if (this.selectedSessionId === null) {
+          this.selectSession(createdId)
+          if (chosenPreset) this.sessionAgentPresetId = chosenPreset
+          this.sessionPresetLocked = true
+          this.lockedPresetSessions.add(createdId)
+        }
         this.sendMessage(createdId, pending.text, pending.draft, [])
       }
       return
     }
 
     if (kind === 'sent') {
+      if (sessionId) this.lockedPresetSessions.add(sessionId)
+      if (sessionId && sessionId === this.selectedSessionId) this.sessionPresetLocked = true
       const pending = this.pendingMessage
       const requestId = stringValue(frame.requestId)
       // 兼容旧网关无 requestId 的回执，仍须匹配发送中的会话。
@@ -849,6 +940,22 @@ export class AppStore {
         if (candidates.length === 1) candidates[0]?.reject(new Error(message ?? '读取文件失败'))
         return
       }
+      if (requestType === 'session-agent-preset' && (!requestId || requestId === this.pendingPresetQueryId)) {
+        this.pendingPresetQueryId = null
+        this.sessionPresetKnown = false
+        return
+      }
+      if (requestType === 'select-agent-preset' && (!requestId || requestId === this.pendingPresetSelectId)) {
+        this.pendingPresetSelectId = null
+        this.sessionPresetSaving = false
+        if (frame.code === 'agent-preset/locked' && sessionId) {
+          this.lockedPresetSessions.add(sessionId)
+          if (sessionId === this.selectedSessionId) this.sessionPresetLocked = true
+        }
+        this.error = message ?? '切换预设模式失败'
+        this.emit()
+        return
+      }
       if (requestType === 'file-download-cancel') return
       if (message) { this.error = message; this.emit() }
       return
@@ -856,6 +963,9 @@ export class AppStore {
 
     if ((frame.parentSessionId === undefined || frame.parentSessionId === this.subagent?.parentSessionId)
       && this.conversation.acceptFrame(frame)) {
+      if (sessionId && (kind === 'history' || kind === 'session-snapshot') && frame.projections) {
+        this.applySessionProjections(sessionId, objectValue(frame.projections) ?? {})
+      }
       this.conversationRevision += 1
       // 收到改动声明后自动拉摘要，让「本轮改动」有真实数据。
       const changesSeq = this.conversation.latestChangesSeq
@@ -916,6 +1026,12 @@ export class AppStore {
       })
     }
     if ('subagentCatalog' in values) this.subagents = parseSubagents({sessionId, subagentCatalog: values.subagentCatalog})
+    const preset = stringValue(values.agentPreset)?.trim()
+    if (preset && !this.sessionPresetKnown && !this.sessionPresetSaving && this.sessionPresetRevision === 0
+      && (seq === null || seq > this.sessionPresetSeq)) {
+      if (seq !== null) this.sessionPresetSeq = seq
+      this.sessionAgentPresetId = preset
+    }
   }
 
   requestTasks(): boolean {
@@ -1038,6 +1154,14 @@ export class AppStore {
     this.permissions = null
     this.commandGroups = []
     this.sessionStats = null
+    this.sessionAgentPresetId = null
+    this.sessionPresetLocked = false
+    this.sessionPresetKnown = false
+    this.sessionPresetSaving = false
+    this.pendingPresetQueryId = null
+    this.pendingPresetSelectId = null
+    this.sessionPresetSeq = -1
+    this.sessionPresetRevision = 0
     this.files = []
     this.filesPath = ''
     this.changes = null
@@ -1076,6 +1200,7 @@ export class AppStore {
   startNewSession(): void {
     this.selectedSessionId = null
     this.subagent = null
+    this.draftAgentPreset = null
     this.conversation.selectSession(null)
     if (this.pendingCreate) this.endSend()
     this.resetSessionConfig()
@@ -1205,7 +1330,10 @@ export class AppStore {
       this.pendingCreate = {requestId, text: trimmed, draft: submitted}
       this.startSendTimer('未收到会话创建回执，请重试')
       return this.finishSendAttempt(this.connection.send(createSession(
-        this.selectedWorkspaceId ?? undefined, requestId)))
+        this.selectedWorkspaceId ?? undefined,
+        requestId,
+        this.draftAgentPreset ?? this.defaultAgentPreset ?? this.presets?.defaultId ?? undefined,
+      )))
     }
     const receipts = this.subagent ? [] : this.readyReceipts(this.selectedSessionId)
     return this.sendMessage(this.selectedSessionId, trimmed, submitted, receipts)
@@ -1591,6 +1719,61 @@ export class AppStore {
     return this.connection.send(permissionRequest(this.selectedSessionId, value))
   }
 
+  private buildSessionPresetState(): SessionPresetState {
+    const defaultId = this.defaultAgentPreset ?? this.presets?.defaultId ?? null
+    const session = this.selectedSessionId
+      ? this.state.sessions.find(item => item.sessionId === this.selectedSessionId)
+      : null
+    const agentPreset = this.selectedSessionId
+      ? (this.sessionAgentPresetId ?? session?.agentPreset ?? defaultId)
+      : (this.draftAgentPreset ?? defaultId)
+    const locked = this.selectedSessionId
+      ? (this.sessionPresetLocked || this.lockedPresetSessions.has(this.selectedSessionId)
+        || (session !== null && session !== undefined && !session.blank))
+      : false
+    const modeEnabled = this.presets?.modeSelectionEnabled !== false
+    const hasCatalog = (this.presets?.items.length ?? 0) > 0
+    const canSelect = this.connection.state === 'connected'
+      && !this.subagent
+      && modeEnabled
+      && hasCatalog
+      && !locked
+      && !this.conversation.running
+      && !this.sessionPresetSaving
+      && (!this.selectedSessionId || (this.capabilities.sessionAgentPreset && this.sessionPresetKnown))
+    return {
+      sessionId: this.selectedSessionId,
+      agentPreset,
+      locked,
+      saving: this.sessionPresetSaving,
+      canSelect,
+    }
+  }
+
+  selectSessionAgentPreset(presetId: string): boolean {
+    const preset = this.presets?.items.find(item => item.id === presetId && !item.broken)
+    if (!preset) return false
+    const state = this.buildSessionPresetState()
+    if (!state.canSelect) return false
+    if (!this.selectedSessionId) {
+      this.draftAgentPreset = presetId
+      this.emit()
+      return true
+    }
+    if (presetId === state.agentPreset) return true
+    const requestId = createRequestId('preset-select')
+    this.pendingPresetSelectId = requestId
+    this.sessionPresetSaving = true
+    this.emit()
+    const sent = this.connection.send(selectAgentPresetRequest(this.selectedSessionId, presetId, requestId))
+    if (!sent) {
+      this.pendingPresetSelectId = null
+      this.sessionPresetSaving = false
+      this.emit()
+    }
+    return sent
+  }
+
   attachPreferences(
     store: import('../platform/preferences').PreferencesStore,
     systemIsDark: boolean,
@@ -1623,6 +1806,13 @@ export class AppStore {
     this.connection.send(REQUESTS.permissionOptions(this.selectedSessionId))
     this.connection.send(REQUESTS.models(this.selectedSessionId))
     this.connection.send(commandsRequest(this.selectedSessionId, 'zh-CN'))
+    if (!this.presets) this.connection.send(REQUESTS.agentPresets())
+    if (!this.defaultAgentPreset) this.connection.send(REQUESTS.defaults())
+    if (this.capabilities.sessionAgentPreset) {
+      const requestId = createRequestId('preset')
+      this.pendingPresetQueryId = requestId
+      this.connection.send(sessionAgentPresetRequest(this.selectedSessionId, requestId))
+    }
     this.requestSessionStats()
   }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildDownloadReadRequest, buildFileListRequest, buildUploadChunkRequest,
   buildUploadFinishRequest, buildUploadOpenRequest, canSubmitDraft,
-  exceedsUploadLimit, presentSize, safeExtension, uploadProgress,
+  exceedsUploadLimit, normalizeAttachmentName, presentSize, safeExtension, uploadProgress,
 } from '../src/domain/files'
 
 describe('文件请求构造', () => {
@@ -61,5 +61,11 @@ describe('上传上限', () => {
   it('超过 512 MiB 拒绝', () => {
     expect(exceedsUploadLimit(512 * 1024 * 1024)).toBe(false)
     expect(exceedsUploadLimit(512 * 1024 * 1024 + 1)).toBe(true)
+  })
+
+  it('临时图片路径生成可读文件名并保留真实聊天文件名', () => {
+    expect(normalizeAttachmentName(undefined, 'wxfile://tmp_38a7c910.png', 'image', 0)).toBe('照片_1.png')
+    expect(normalizeAttachmentName('需求说明.pdf', 'wxfile://tmp_998877.pdf', 'file', 0)).toBe('需求说明.pdf')
+    expect(normalizeAttachmentName(undefined, 'http://tmp/abcdef1234567890abcd.jpeg', 'file', 1)).toBe('文件_2.jpeg')
   })
 })

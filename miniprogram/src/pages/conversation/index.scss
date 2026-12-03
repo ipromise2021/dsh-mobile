@@ -11,7 +11,14 @@
 }
 .header-title { flex: 1; min-width: 0; padding: 0 4px; }
 .conversation-title { overflow: hidden; font-size: calc(29px * var(--font-scale)); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.conversation-status { display: flex; align-items: center; gap: 8px; margin-top: 2px; color: var(--muted); font-size: calc(19px * var(--font-scale)); }
+.conversation-status { display: flex; align-items: center; gap: 6px; margin-top: 2px; min-width: 0; color: var(--muted); font-size: calc(19px * var(--font-scale)); }
+.status-conn { display: inline-flex; flex: none; align-items: center; gap: 8px; }
+.header-preset { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--muted); }
+.header-preset.interactive { color: var(--accent); font-weight: 500; }
+.header-preset.inspectable:active, .header-preset.interactive:active { opacity: .7; }
+.header-preset-sep { flex: none; color: var(--subtle); }
+.header-preset-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.header-preset-arrow { flex: none; width: 16px; height: 16px; opacity: .8; }
 .running-dot, .status-dot-sm { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--subtle); }
 .running-dot, .status-dot-sm.online { background: var(--success); box-shadow: 0 0 8px rgba(69, 212, 157, 0.7); }
 .elapsed { color: var(--subtle); font-variant-numeric: tabular-nums; }

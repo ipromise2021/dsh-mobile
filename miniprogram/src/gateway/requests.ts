@@ -70,11 +70,12 @@ export function subscribeRequest(sessionId: string) {
   return {type: 'subscribe', sessionId, assistantStream: true}
 }
 
-export function createSession(workspaceId: string | undefined, requestId: string) {
+export function createSession(workspaceId: string | undefined, requestId: string, agentPreset?: string) {
   return {
     type: 'session-create',
     requestId,
     ...(workspaceId ? {workspaceId} : {}),
+    ...(agentPreset ? {agentPreset} : {}),
   }
 }
 
@@ -130,9 +131,19 @@ export function setSessionPinned(sessionId: string, pinned: boolean, requestId: 
   return {type: 'session-pin', sessionId, pinned, requestId}
 }
 
+export function sessionAgentPresetRequest(sessionId: string, requestId: string) {
+  return {type: 'session-agent-preset', sessionId, requestId} as const
+}
+
+export function selectAgentPresetRequest(sessionId: string, agentPreset: string, requestId: string) {
+  return {type: 'select-agent-preset', sessionId, agentPreset, requestId} as const
+}
+
 export const REQUESTS = {
   workspaces: () => ({type: 'workspaces'} as const),
   sessions: () => ({type: 'sessions'} as const),
   models: (sessionId: string) => ({type: 'models', sessionId} as const),
   permissionOptions: (sessionId: string) => ({type: 'permission-options', sessionId} as const),
+  agentPresets: () => ({type: 'agent-presets'} as const),
+  defaults: () => ({type: 'defaults'} as const),
 }

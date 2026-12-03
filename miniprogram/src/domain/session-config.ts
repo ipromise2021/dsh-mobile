@@ -16,11 +16,23 @@ export interface SessionPermissions { options: PermissionOption[]; currentValue:
 export interface AgentPreset {
   id: string
   name: string
+  description?: string
   isDefault: boolean
   broken: boolean
   brokenReason?: string
 }
-export interface PresetCatalog { items: AgentPreset[]; defaultId: string | null }
+export interface PresetCatalog {
+  items: AgentPreset[]
+  defaultId: string | null
+  modeSelectionEnabled?: boolean
+}
+export interface SessionPresetState {
+  sessionId: string | null
+  agentPreset: string | null
+  locked: boolean
+  saving: boolean
+  canSelect: boolean
+}
 
 export interface SlashCommandItem {
   id: string
@@ -175,24 +187,54 @@ export function parsePermissionOptions(frame: unknown): SessionPermissions {
   }
 }
 
+const PRESET_NAMES: Record<string, string> = {
+  standard: '标准模式',
+  code: 'PTC 模式',
+  minimal: '极简模式',
+  cordis: '创造模式',
+}
+
+const PRESET_DESCRIPTIONS: Record<string, string> = {
+  standard: '完整工具，适合日常开发',
+  code: '用代码组合多步工具操作',
+  minimal: '仅用 Shell，轻量直接',
+  cordis: '创建和调试自定义 Agent',
+}
+
+export function presetDisplayName(id: string | null | undefined, catalog?: PresetCatalog | null): string | null {
+  if (!id) return null
+  if (id in PRESET_NAMES) return PRESET_NAMES[id]
+  const matched = catalog?.items.find(item => item.id === id)
+  return matched?.name?.trim() || id
+}
+
+export function presetCompactDescription(preset: AgentPreset): string {
+  if (preset.broken) return preset.brokenReason ?? '缺少依赖'
+  return PRESET_DESCRIPTIONS[preset.id]
+    ?? (preset.description?.replace(/\s+/g, ' ').trim() || '自定义 Agent 模式')
+}
+
 export function parsePresets(frame: unknown): PresetCatalog {
   const value = objectValue(frame) ?? {}
   const items = arrayValue(value.presets).flatMap(preset => {
     const item = objectValue(preset)
     const id = stringValue(item?.id)
     if (!item || !id) return []
+    const brokenText = typeof item.broken === 'string' && item.broken.trim() ? item.broken.trim() : undefined
     return [{
       id,
       name: stringValue(item.name) ?? id,
+      description: stringValue(item.description),
       isDefault: item.isDefault === true,
-      broken: item.broken === true,
-      brokenReason: stringValue(item.brokenReason),
+      broken: item.broken === true || brokenText !== undefined,
+      brokenReason: stringValue(item.brokenReason) ?? brokenText,
     }]
   })
   return {
     items,
     defaultId: stringValue(value.agentPresetDefault)
       ?? items.find(item => item.isDefault)?.id ?? null,
+    modeSelectionEnabled: value.modeSelectionEnabled !== false,
   }
 }
 

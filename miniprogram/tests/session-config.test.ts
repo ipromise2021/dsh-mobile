@@ -138,4 +138,22 @@ describe('真实帧结构', () => {
     expect(permissionDisplayLabel('danger-full-access', [])).toBe('完全权限')
     expect(permissionDisplayLabel('workspace-write', [{value: 'workspace-write', name: '自动写入'}])).toBe('自动写入')
   })
+
+  it('预设模式名称映射与损坏字符串字段兼容', async () => {
+    const {parsePresets, presetCompactDescription, presetDisplayName} = await import('../src/domain/session-config')
+    const catalog = parsePresets({
+      modeSelectionEnabled: true,
+      presets: [
+        {id: 'standard', name: 'Standard', isDefault: true},
+        {id: 'minimal', name: 'Minimal'},
+        {id: 'custom', name: '分析助手', broken: '缺少插件'},
+      ],
+    })
+    expect(presetDisplayName('standard', catalog)).toBe('标准模式')
+    expect(presetDisplayName('code', catalog)).toBe('PTC 模式')
+    expect(presetDisplayName('custom', catalog)).toBe('分析助手')
+    expect(catalog.items[2].broken).toBe(true)
+    expect(catalog.items[2].brokenReason).toBe('缺少插件')
+    expect(presetCompactDescription(catalog.items[2])).toBe('缺少插件')
+  })
 })

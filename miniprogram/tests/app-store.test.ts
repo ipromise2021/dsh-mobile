@@ -1489,4 +1489,74 @@ describe('界面增强所需状态能力', () => {
     expect(store.snapshot.model).toEqual({provider: 'ds', model: 'reasoner', reasoningEffort: undefined})
     expect(store.snapshot.modelCatalog?.groups).toHaveLength(1)
   })
+
+  it('连接及打开会话时拉取预设模式并支持未锁定会话切换', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    socket().onMessage?.(JSON.stringify({
+      kind: 'hello', protocol: 3, authenticated: true, capabilities: ['session-agent-preset', 'commands'],
+    }))
+
+    const bootRequests = socket().sent.map(line => JSON.parse(line).type)
+    expect(bootRequests).toContain('agent-presets')
+    expect(bootRequests).toContain('defaults')
+
+    socket().onMessage?.(JSON.stringify({
+      kind: 'agent-presets',
+      presets: [
+        {id: 'standard', name: '标准模式', isDefault: true},
+        {id: 'minimal', name: '极简模式'},
+        {id: 'broken', name: '损坏模式', broken: '缺少依赖'},
+      ],
+      agentPresetDefault: 'standard',
+    }))
+    socket().onMessage?.(JSON.stringify({
+      kind: 'sessions',
+      items: [{sessionId: 's1', title: '新会话', updatedAt: 1, running: false, blank: true}],
+    }))
+
+    socket().sent.length = 0
+    store.selectSession('s1')
+    const queryMsg = socket().sent.map(line => JSON.parse(line)).find(item => item.type === 'session-agent-preset')
+    expect(queryMsg?.sessionId).toBe('s1')
+
+    socket().onMessage?.(JSON.stringify({
+      kind: 'session-agent-preset',
+      sessionId: 's1',
+      requestId: queryMsg.requestId,
+      agentPreset: 'standard',
+      locked: false,
+    }))
+    expect(store.snapshot.sessionPreset).toMatchObject({
+      sessionId: 's1', agentPreset: 'standard', locked: false, canSelect: true,
+    })
+
+    // 不可用预设不得切换
+    expect(store.selectSessionAgentPreset('broken')).toBe(false)
+
+    // 切换合法预设并验证刷新
+    socket().sent.length = 0
+    expect(store.selectSessionAgentPreset('minimal')).toBe(true)
+    const selectMsg = socket().sent.map(line => JSON.parse(line)).find(item => item.type === 'select-agent-preset')
+    expect(selectMsg?.agentPreset).toBe('minimal')
+    socket().onMessage?.(JSON.stringify({
+      kind: 'select-agent-preset',
+      sessionId: 's1',
+      requestId: selectMsg.requestId,
+      agentPreset: 'minimal',
+    }))
+    expect(store.snapshot.sessionPreset.agentPreset).toBe('minimal')
+    expect(store.snapshot.sessionPreset.saving).toBe(false)
+
+    // 会话锁定通知生效后禁止再切换
+    socket().onMessage?.(JSON.stringify({
+      kind: 'session-agent-preset-updated',
+      sessionId: 's1',
+      locked: true,
+      seq: 5,
+    }))
+    expect(store.snapshot.sessionPreset.locked).toBe(true)
+    expect(store.snapshot.sessionPreset.canSelect).toBe(false)
+    expect(store.selectSessionAgentPreset('standard')).toBe(false)
+  })
 })

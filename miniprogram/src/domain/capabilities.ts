@@ -11,6 +11,7 @@ export interface CapabilitySet {
   speech: boolean
   changes: boolean
   sessionCreate: boolean
+  sessionAgentPreset: boolean
   commands: boolean
 }
 
@@ -25,6 +26,7 @@ const REQUIRED: Record<keyof CapabilitySet, string> = {
   speech: 'speech-input-v1',
   changes: 'workspace-changes-v1',
   sessionCreate: 'session-create',
+  sessionAgentPreset: 'session-agent-preset',
   commands: 'commands',
 }
 
