@@ -11,6 +11,10 @@
 .settings-value.small { font-size: calc(21px * var(--font-scale)); }
 .settings-value.online { color: var(--success); font-weight: 500; }
 .settings-note { color: var(--muted); font-size: calc(23px * var(--font-scale)); line-height: 1.7; }
+.settings-brand-card { display: flex; align-items: center; gap: 20px; padding: 20px 24px; }
+.settings-brand-phone { flex: none; width: 108px; height: 108px; display: block; }
+.settings-brand-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.settings-brand-title { font-size: calc(28px * var(--font-scale)); font-weight: 700; color: var(--text); }
 .secondary-settings-button { margin-bottom: 14px; padding: 24px 0; border: 1px solid var(--line-strong); border-radius: 20px; color: var(--text); font-size: calc(26px * var(--font-scale)); background: var(--card); }
 .danger-button { padding: 24px 0; border: 1px solid rgba(224, 91, 82, 0.35); border-radius: 20px; color: var(--danger); font-size: calc(26px * var(--font-scale)); background: var(--danger-soft); }
 .settings-footer { margin-top: 44px; color: var(--subtle); font-size: calc(20px * var(--font-scale)); text-align: center; }

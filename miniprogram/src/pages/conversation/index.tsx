@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
-import {Button, Input, ScrollView, Text, View} from '@tarojs/components'
+import {Button, Image, Input, ScrollView, Text, View} from '@tarojs/components'
 import Taro, {useDidShow, useResize, useRouter} from '@tarojs/taro'
 import {appStore} from '../../store/instance'
 import AppIcon from '../../components/AppIcon'
@@ -12,6 +12,7 @@ import FileWorkspace from '../../components/FileWorkspace'
 import UploadPicker from '../../components/UploadPicker'
 import WorkPanels from '../../components/WorkPanels'
 import {ApprovalCard, QuestionCard} from '../../components/InteractionCards'
+import logoMiniapp from '../../assets/logo-miniapp.png'
 import {fileKind} from '../../domain/files'
 import {taskProgress} from '../../domain/session-tasks'
 import type {SubagentEntry} from '../../domain/team'
@@ -298,7 +299,7 @@ export default function ConversationPage() {
 
             {items.length === 0
               ? <View className='conversation-empty'>
-                <View className='empty-badge'><AppIcon name='whale' className='empty-whale' /></View>
+                <View className='empty-badge'><Image className='empty-logo-img' src={logoMiniapp} mode='aspectFit' /></View>
                 <View className='empty-title'>{readOnly ? '暂无对话记录' : '随时下达下一步指令'}</View>
                 {!readOnly && <View className='empty-text'>
                   {snapshot.speechAvailable

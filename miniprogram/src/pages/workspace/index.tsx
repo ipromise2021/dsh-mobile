@@ -1,11 +1,12 @@
 import {useMemo, useState, useSyncExternalStore} from 'react'
-import {Button, Input, ScrollView, Text, View} from '@tarojs/components'
+import {Button, Image, Input, ScrollView, Text, View} from '@tarojs/components'
 import Taro, {useDidShow} from '@tarojs/taro'
 import {appStore} from '../../store/instance'
 import {usePageLayout} from '../../platform/page-layout'
 import AppIcon from '../../components/AppIcon'
 import BottomSheet from '../../components/BottomSheet'
 import WorkPanels from '../../components/WorkPanels'
+import logoMiniapp from '../../assets/logo-miniapp.png'
 import type {SessionSummary} from '../../gateway/types'
 import './index.scss'
 
@@ -85,9 +86,9 @@ export default function WorkspacePage() {
 
     <View className='workspace-topbar'>
       <View className='topbar-brand' onClick={scrollSessionsToTop}>
-        <View className='topbar-logo'><AppIcon name='whale' className='topbar-logo-icon' /></View>
+        <View className='topbar-logo'><Image className='topbar-logo-img' src={logoMiniapp} mode='aspectFit' /></View>
         <View className='topbar-title-group'>
-          <View className='topbar-title'>随手鲸tap</View>
+          <View className='topbar-title'>随手鲸Tap<Text className='brand-mini-tag'>mini</Text></View>
           <View className='topbar-status'>
             <Text className={`host-dot ${snapshot.connected ? 'online' : ''}`} />
             <Text className='topbar-gateway'>{snapshot.gatewayName || '个人电脑'}</Text>

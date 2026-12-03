@@ -1,10 +1,11 @@
 import {useEffect, useState, useSyncExternalStore} from 'react'
-import {Button, Input, ScrollView, Text, View} from '@tarojs/components'
+import {Button, Image, Input, ScrollView, Text, View} from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import {parsePairingPayload} from '../../gateway/pairing'
 import {appStore} from '../../store/instance'
 import {usePageLayout} from '../../platform/page-layout'
 import AppIcon from '../../components/AppIcon'
+import logoMiniapp from '../../assets/logo-miniapp.png'
 import './index.scss'
 
 export default function PairingPage() {
@@ -60,9 +61,9 @@ export default function PairingPage() {
     <ScrollView scrollY className='pairing-scroll'>
       <View className='pairing-content'>
         <View className='brand-row'>
-          <View className='brand-mark'><AppIcon name='whale' className='brand-whale' /></View>
+          <View className='brand-mark'><Image className='brand-logo-img' src={logoMiniapp} mode='aspectFit' /></View>
           <View className='brand-text'>
-            <View className='brand-name'>随手鲸tap <Text className='brand-badge'>DSH</Text></View>
+            <View className='brand-name'>随手鲸Tap<Text className='brand-mini-tag'>mini</Text><Text className='brand-badge'>DSH</Text></View>
             <View className='brand-caption'>DEEPSEEK HARNESS 随身控制端</View>
           </View>
         </View>
@@ -94,7 +95,7 @@ export default function PairingPage() {
         </View>
 
         <View className='security-note'><Text className='status-dot' /> 无需中转服务器 · 凭证仅保存在本机</View>
-        <View className='pairing-footer'>随手鲸TAP · PERSONAL CLIENT</View>
+        <View className='pairing-footer'>随手鲸TAP MINI · PERSONAL CLIENT</View>
       </View>
     </ScrollView>
   </View>

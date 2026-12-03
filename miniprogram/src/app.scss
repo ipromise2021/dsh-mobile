@@ -119,3 +119,14 @@ button::after { border: 0; }
   background: var(--primary-soft);
 }
 .sheet-close { min-height: 84px; padding: 16px 24px; border-radius: 18px; color: var(--text); font-size: calc(26px * var(--font-scale)); font-weight: 500; background: var(--fill); }
+
+/* 统一品牌名末尾的小程序区分标识 */
+.brand-mini-tag {
+  margin-left: 6px;
+  color: #07C160;
+  font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+  font-size: calc(16px * var(--font-scale));
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  vertical-align: baseline;
+}

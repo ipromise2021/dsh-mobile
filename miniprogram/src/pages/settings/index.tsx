@@ -1,9 +1,10 @@
 import {useSyncExternalStore} from 'react'
-import {Button, Text, View} from '@tarojs/components'
+import {Button, Image, Text, View} from '@tarojs/components'
 import Taro from '@tarojs/taro'
 import {appStore} from '../../store/instance'
 import {usePageLayout} from '../../platform/page-layout'
 import AppIcon from '../../components/AppIcon'
+import logoPhone from '../../assets/logo-phone.png'
 import './index.scss'
 
 const THEMES: {id: 'system' | 'light' | 'dark'; label: string}[] = [
@@ -95,9 +96,17 @@ export default function SettingsPage() {
         </View>
       </View>
 
+      <View className='settings-card settings-brand-card'>
+        <Image className='settings-brand-phone' src={logoPhone} mode='aspectFit' />
+        <View className='settings-brand-info'>
+          <View className='settings-brand-title'>随手鲸Tap<Text className='brand-mini-tag'>mini</Text></View>
+          <Text className='settings-note'>直连个人电脑 DSH 网关的随身控制台</Text>
+        </View>
+      </View>
+
       <Button className='secondary-settings-button' onClick={disconnectOnly}>暂时断开连接</Button>
       <Button className='danger-button' onClick={unpair}>清除这台主机的配对</Button>
-      <View className='settings-footer'>随手鲸tap · 非官方个人客户端</View>
+      <View className='settings-footer'>随手鲸Tap mini · 非官方个人客户端</View>
     </View>
   </View>
 }
