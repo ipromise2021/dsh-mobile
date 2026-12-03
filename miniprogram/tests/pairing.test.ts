@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { encodeBase64Url, parsePairingPayload } from '../src/gateway/pairing'
+import { encodeBase64Url, parsePairingPayload, parseScannedPairingPayload } from '../src/gateway/pairing'
 
 const now = Date.UTC(2026, 11, 2)
 const payload = {
@@ -40,6 +40,28 @@ describe('parsePairingPayload', () => {
     try { parsePairingPayload(raw, now) } catch (error) {
       expect(String(error)).not.toContain(payload.pairingCode)
     }
+  })
+})
+
+describe('微信扫码配对', () => {
+  it('优先使用合法的扫码文本', () => {
+    expect(parseScannedPairingPayload({result: `\n${encode(payload)}\n`, rawData: '无效原始数据'}, now)).toEqual(payload)
+  })
+
+  it('扫码文本无效或为空时，从微信的原始 Base64 字节中恢复配对码', () => {
+    const rawData = Buffer.from(encode(payload), 'utf8').toString('base64')
+    for (const result of ['', 'https://example.com/preview', encode(payload).slice(0, -1)]) {
+      expect(parseScannedPairingPayload({result, rawData}, now)).toEqual(payload)
+    }
+  })
+
+  it('提示使用 DSH 配对码，并保留过期配对的具体提示', () => {
+    const unrelated = 'https://example.com/preview?ticket=private-test-value'
+    const rawData = Buffer.from(unrelated).toString('base64')
+    expect(() => parseScannedPairingPayload({result: unrelated, rawData}, now)).toThrow(/DSH.*配对二维码/)
+    expect(() => parseScannedPairingPayload({result: unrelated, rawData}, now)).not.toThrow(/private-test-value/)
+    const expired = Buffer.from(encode({...payload, expiresAt: now})).toString('base64')
+    expect(() => parseScannedPairingPayload({result: '', rawData: expired}, now)).toThrow(/配对码已过期/)
   })
 })
 

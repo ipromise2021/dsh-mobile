@@ -37,6 +37,21 @@ function hello(socket: SilentSocket) {
 }
 
 describe('AppStore', () => {
+  it('取消旧网关连接后重新配对可恢复前台同步', async () => {
+    const {store, socket} = createStore()
+    await store.connectStored()
+    store.disconnect()
+    expect(store.credential?.token).toBe('test-token')
+    await store.pair({
+      version: 2, publicUrl: 'wss://next.example.com/ws/mobile', pairingCode: 'new-code', expiresAt: Date.now() + 60_000,
+    })
+    socket().onMessage?.(JSON.stringify({kind: 'paired', token: 'new-token'}))
+    hello(socket())
+    socket().sent.length = 0
+    store.resume()
+    expect(socket().sent.map(line => JSON.parse(line).type)).toEqual(expect.arrayContaining(['workspaces', 'sessions']))
+  })
+
   it('连接后同时请求工作区与会话', () => {
     const {store, socket} = createStore()
     store.connectStored()
@@ -702,14 +717,24 @@ describe('恢复与隔离', () => {
     expect(types).toContain('history')
   })
 
-  it('主动断开后前台恢复不再自动重连', () => {
+  it('主动断开后前台恢复不再自动重连，但保留凭证供手动重连', async () => {
     const {store, socket} = createStore()
-    store.connectStored()
+    await store.connectStored()
     hello(socket())
+    expect(store.snapshot.userDisconnected).toBe(false)
     store.disconnect()
+    expect(store.snapshot.userDisconnected).toBe(true)
+    expect(store.credential).not.toBeNull()
     socket().sent.length = 0
     store.resume()
     expect(socket().sent).toHaveLength(0)
+
+    expect(await store.connectStored()).toBe(true)
+    expect(store.snapshot.userDisconnected).toBe(false)
+    store.disconnect()
+    store.forgetHost()
+    expect(store.snapshot.userDisconnected).toBe(false)
+    expect(store.credential).toBeNull()
   })
 })
 

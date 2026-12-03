@@ -7,8 +7,12 @@ export class PairingError extends Error {
   }
 }
 
+function isBase64Url(raw: string): boolean {
+  return /^[A-Za-z0-9_-]+$/.test(raw) && raw.length % 4 !== 1
+}
+
 function decodeBase64Url(raw: string): string {
-  if (!/^[A-Za-z0-9_-]+$/.test(raw) || raw.length % 4 === 1) {
+  if (!isBase64Url(raw)) {
     throw new PairingError('配对载荷不是严格的无 padding Base64URL')
   }
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
@@ -90,12 +94,35 @@ export function parsePairingPayload(rawValue: string, nowMs: number): PairingPay
     }
     return {
       version: 2, publicUrl, pairingCode, expiresAt: parsed.expiresAt,
+      ...(publicUrl.startsWith('wss://') && parsed.authorizationHeader === true ? {authorizationHeader: true} : {}),
       gatewayId: stringValue(parsed.gatewayId), gatewayName: stringValue(parsed.gatewayName), endpoints,
     }
   } catch (error) {
     if (error instanceof PairingError) throw error
     throw new PairingError('无法解析配对载荷，请扫描 WebUI 生成的二维码')
   }
+}
+
+export function parseScannedPairingPayload(scan: {result?: string; rawData?: string}, nowMs: number): PairingPayload {
+  const text = stringValue(scan.result)?.trim() ?? ''
+  let textError: unknown
+  if (isBase64Url(text)) {
+    try { return parsePairingPayload(text, nowMs) } catch (error) { textError = error }
+  }
+
+  // 微信的 rawData 是扫码原始字节的外层 Base64，解开后仍按原配对格式校验。
+  const rawData = stringValue(scan.rawData)?.trim() ?? ''
+  let original = ''
+  if (rawData) {
+    try {
+      original = decodeBase64Url(rawData.replace(/\+/g, '-').replace(/\//g, '_').replace(/={1,2}$/, '')).trim()
+    } catch { /* 原始数据也可能不可读。 */ }
+  }
+  if (original !== text && isBase64Url(original)) return parsePairingPayload(original, nowMs)
+  if (textError) throw textError
+  throw new PairingError(text || rawData
+    ? '请扫描 DSH「移动设备」生成的配对二维码，或粘贴配对字符串'
+    : '微信没有返回二维码内容，请重新扫码或改用手动配对')
 }
 
 /** 微信小程序不保证提供 TextEncoder，未配对的代理项编码为替换字符。 */

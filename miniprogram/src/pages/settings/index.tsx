@@ -26,10 +26,13 @@ export default function SettingsPage() {
 
   const disconnectOnly = async () => {
     const result = await Taro.showModal({
-      title: '暂时断开连接？', content: '配对凭证会保留，下次打开可直接重连。',
+      title: '暂时断开连接？', content: '配对凭证会保留，返回首页后可随时重新连接。',
       confirmText: '断开',
     })
-    if (result.confirm) appStore.disconnect()
+    if (result.confirm) {
+      appStore.disconnect()
+      Taro.reLaunch({url: '/pages/pairing/index'})
+    }
   }
 
   const unpair = async () => {

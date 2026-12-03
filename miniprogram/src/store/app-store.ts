@@ -3,7 +3,7 @@ import {
   mergeCatalog, parseSessions, parseWorkspaces, sessionTitle,
   type CatalogState,
 } from '../domain/catalog'
-import { GatewayConnection, type ConnectionState, type SocketLike } from '../gateway/connection'
+import { GatewayConnection, type ConnectionOptions, type ConnectionState } from '../gateway/connection'
 import {
   REQUESTS, approvalResponse, archiveSession, createRequestId, createSession, historyRequest,
   messageRequest, questionAnswer, questionCancel, renameSession, searchRequest,
@@ -82,6 +82,7 @@ import { arrayValue, objectValue, stringValue } from '../gateway/types'
 export interface AppSnapshot {
   connectionState: ConnectionState
   connected: boolean
+  userDisconnected: boolean
   workspaces: Workspace[]
   sessions: SessionSummary[]
   pinnedSessionIds: string[]
@@ -137,7 +138,7 @@ export interface AppSnapshot {
 }
 
 export interface AppStoreOptions {
-  createSocket(options: {url: string; protocols: string[]}): SocketLike
+  createSocket: ConnectionOptions['createSocket']
   installationId: string
   deviceName: string
   credential: StoredConnection | null
@@ -265,6 +266,7 @@ export class AppStore {
       this.snapshotCache = {
         connectionState: this.connection.state,
         connected: this.connection.state === 'connected',
+        userDisconnected: this.userDisconnected,
         workspaces: this.state.workspaces,
         sessions: mergeCatalog(this.state, this.selectedWorkspaceId),
         pinnedSessionIds: this.state.pinnedSessionIds ?? [],
@@ -274,7 +276,7 @@ export class AppStore {
         searchQuery: this.searchQuery,
         searchState: this.searchState,
         draft: this.drafts.get(this.selectedSessionId)?.text ?? '',
-        error: this.error,
+        error: this.error || (this.connection.state === 'failed' ? this.connection.lastError : null),
         gatewayName: this.options.credential?.gatewayName ?? null,
         running: this.conversation.running,
         sending: this.pendingMessage !== null || this.pendingCreate !== null,
@@ -340,13 +342,14 @@ export class AppStore {
       ?? this.state.workspaces[0]?.workspaceId ?? null
   }
 
-  async connectStored(): Promise<boolean> {
+  async connectStored({retry = true} = {}): Promise<boolean> {
     this.userDisconnected = false
-    return this.connection.connectStored()
+    return this.connection.connectStored({retry})
   }
 
-  async pair(payload: import('../gateway/types').PairingPayload): Promise<void> {
-    return this.connection.pair(payload)
+  async pair(payload: import('../gateway/types').PairingPayload, attemptId?: string): Promise<void> {
+    this.userDisconnected = false
+    return this.connection.pair(payload, attemptId)
   }
 
   resume(): void {

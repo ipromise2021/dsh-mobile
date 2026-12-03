@@ -5,6 +5,7 @@ export interface PairingPayload {
   publicUrl: string
   pairingCode: string
   expiresAt: number
+  authorizationHeader?: true
   gatewayId?: string
   gatewayName?: string
   endpoints?: string[]
@@ -13,6 +14,7 @@ export interface PairingPayload {
 export interface StoredConnection {
   endpoint: string
   token: string
+  authorizationHeader?: true
   gatewayId?: string
   gatewayName?: string
   deviceName: string

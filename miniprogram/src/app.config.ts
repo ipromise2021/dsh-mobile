@@ -8,6 +8,7 @@ export default defineAppConfig({
   darkmode: true,
   themeLocation: 'theme.json',
   resizable: true,
+  lazyCodeLoading: 'requiredComponents',
   window: {
     pageOrientation: 'auto',
     navigationStyle: 'custom',

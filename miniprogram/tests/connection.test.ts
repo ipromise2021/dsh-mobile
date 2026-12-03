@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { GatewayConnection, type SocketLike } from '../src/gateway/connection'
+import { GatewayConnection, type ConnectionOptions, type SocketLike } from '../src/gateway/connection'
+import { encodeBase64Url, parsePairingPayload } from '../src/gateway/pairing'
 import type { PairingPayload, StoredConnection } from '../src/gateway/types'
 
 const payload: PairingPayload = {
@@ -17,8 +18,8 @@ class FakeSocket implements SocketLike {
   onOpen?: () => void
   onMessage?: (data: string) => void
   onClose?: (code: number) => void
-  onError?: () => void
-  constructor(public options: {url: string; protocols: string[]}) { FakeSocket.instances.push(this) }
+  onError?: (message?: string, errno?: number) => void
+  constructor(public options: Parameters<ConnectionOptions['createSocket']>[0]) { FakeSocket.instances.push(this) }
   send(data: string) { this.sent.push(data) }
   close() { this.closed = true; this.onClose?.(1000) }
 }
@@ -43,6 +44,188 @@ function createConnection(overrides: {token?: string} = {}) {
 }
 
 describe('GatewayConnection', () => {
+  it('首页自动连接超时后反馈失败且不继续拨号，已保存凭证仍可手动重连', async () => {
+    vi.useFakeTimers()
+    try {
+      const {connection} = createConnection({token: 'previous-token'})
+      await connection.connectStored({retry: false})
+      const socket = FakeSocket.instances.at(-1)
+      await vi.advanceTimersByTimeAsync(12_000)
+      expect(connection.state).toBe('failed')
+      expect(connection.lastError).toContain('自动连接超时')
+      expect(socket?.closed).toBe(true)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(FakeSocket.instances.at(-1)).toBe(socket)
+      expect(await connection.connectStored()).toBe(true)
+      expect(FakeSocket.instances.at(-1)?.options.protocols).toContain('dsh-auth.previous-token')
+      connection.close()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('通用扫码错误仅携带可分享的网络错误码', async () => {
+    const {connection} = createConnection()
+    await connection.pair(payload)
+    FakeSocket.instances.at(-1)!.onError?.('connectSocket:fail net::ERR_CONNECTION_REFUSED opaque-private-value', 600003)
+    expect(connection.lastError).toContain('ERR_CONNECTION_REFUSED')
+    expect(connection.lastError).toContain('600003')
+    expect(connection.lastError).not.toContain('opaque-private-value')
+  })
+
+  it('记录扫码握手的编号和网络错误码，隐藏微信原始错误中的凭证和地址', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const {connection} = createConnection()
+    const attemptId = 'scan-m0000001-a'
+    try {
+      await connection.pair(payload, attemptId)
+      const socket = FakeSocket.instances.at(-1)!
+      const failure = `net::ERR_CONNECTION_REFUSED ${payload.publicUrl} ${payload.pairingCode}`
+      socket.onError?.(failure, 600003)
+      expect(socket.options).toMatchObject({header: {'X-DSH-Attempt-ID': attemptId}})
+      expect(warning).toHaveBeenCalledWith('[DSH 网关]', attemptId, '连接失败', expect.objectContaining({
+        opened: false, message: expect.stringContaining('ERR_CONNECTION_REFUSED'),
+      }))
+      const logs = JSON.stringify(warning.mock.calls)
+      expect(logs).toContain('600003')
+      expect(logs).not.toContain(payload.pairingCode)
+      expect(logs).not.toContain(payload.publicUrl)
+    } finally {
+      warning.mockRestore()
+      connection.close()
+    }
+  })
+
+  it('微信拒绝连接时立即结束配对，并把域名限制报告给用户', async () => {
+    const {connection} = createConnection()
+    await connection.pair(payload)
+    const socket = FakeSocket.instances.at(-1)!
+    socket.onError?.('connectSocket:fail url not in domain list; opaque-private-value')
+    expect(connection.state).toBe('failed')
+    expect(connection.lastError).toContain('socket 合法域名')
+    expect(connection.lastError).not.toContain('opaque-private-value')
+    expect(socket.closed).toBe(true)
+  })
+
+  it('微信在返回 SocketTask 前拒绝时，配对页面快照也能拿到错误', async () => {
+    vi.resetModules()
+    vi.stubGlobal('wx', {
+      getStorageSync: () => '',
+      setStorageSync: vi.fn(),
+      connectSocket: ({fail}: {fail(error: {errMsg: string}): void}) => {
+        fail({errMsg: 'connectSocket:fail url not in domain list'})
+        return undefined
+      },
+    })
+    try {
+      const {appStore} = await import('../src/store/instance')
+      await appStore.pair(payload)
+      expect(appStore.snapshot.connectionState).toBe('failed')
+      expect(appStore.snapshot.error).toContain('socket 合法域名')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('微信按公网二维码声明用 Authorization 配对，并用保存的令牌重新连接', async () => {
+    vi.resetModules()
+    const storage = new Map<string, string>()
+    let onMessage: ((event: {data: string}) => void) | undefined
+    const connectSocket = vi.fn((_options: {url: string; protocols: string[]; header?: Record<string, string>}) => ({
+      onOpen() {}, onClose() {}, onError() {}, send() {}, close() {},
+      onMessage(callback: typeof onMessage) { onMessage = callback },
+    }))
+    vi.stubGlobal('wx', {
+      getStorageSync: (key: string) => storage.get(key),
+      setStorageSync: (key: string, value: string) => storage.set(key, value),
+      connectSocket,
+    })
+    try {
+      const {appStore} = await import('../src/store/instance')
+      const publicPairing = {...payload, authorizationHeader: true}
+      await appStore.pair(parsePairingPayload(encodeBase64Url(JSON.stringify(publicPairing)), Date.now()))
+      expect(connectSocket.mock.calls[0]?.[0]).toMatchObject({
+        url: payload.publicUrl, header: {Authorization: `Pair ${payload.pairingCode}`},
+      })
+      expect(connectSocket.mock.calls[0]?.[0].protocols).not.toContain(`dsh-pair.${payload.pairingCode}`)
+      onMessage?.({data: JSON.stringify({kind: 'paired', token: 'stored-token'})})
+      appStore.disconnect()
+
+      vi.resetModules()
+      const {appStore: reopened} = await import('../src/store/instance')
+      expect(await reopened.connectStored()).toBe(true)
+      expect(connectSocket.mock.calls[1]?.[0]).toMatchObject({
+        url: payload.publicUrl, header: {Authorization: 'Bearer stored-token'},
+      })
+      expect(connectSocket.mock.calls[1]?.[0].protocols).not.toContain('dsh-auth.stored-token')
+      reopened.disconnect()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('微信已回收任务时，关闭失败不会盖过原来的连接错误', async () => {
+    vi.resetModules()
+    let onError: ((error: {errMsg: string; errno?: number}) => void) | undefined
+    const close = vi.fn(async () => {
+      throw new Error('closeSocket:fail wcwss taskID not exist')
+    })
+    vi.stubGlobal('wx', {
+      getStorageSync: () => '', setStorageSync: vi.fn(),
+      connectSocket: () => ({
+        onOpen() {}, onMessage() {}, onClose() {}, send() {}, close,
+        onError(callback: typeof onError) { onError = callback },
+      }),
+    })
+    try {
+      const {appStore} = await import('../src/store/instance')
+      await appStore.pair(payload)
+      onError?.({errMsg: 'WebSocket error', errno: 600003})
+      await Promise.resolve()
+      expect(close).toHaveBeenCalledTimes(1)
+      expect(appStore.snapshot.connectionState).toBe('failed')
+      expect(appStore.snapshot.error).toContain('600003')
+      appStore.disconnect()
+      expect(close).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('WebSocket 打开但没有收到网关确认时，配对超时并保留旧凭证供手动重连', async () => {
+    vi.useFakeTimers()
+    try {
+      const {connection} = createConnection({token: 'previous-token'})
+      await connection.pair(payload)
+      const socket = FakeSocket.instances.at(-1)!
+      socket.onOpen?.()
+      await vi.advanceTimersByTimeAsync(12_000)
+      expect(connection.state).toBe('failed')
+      expect(connection.lastError).toContain('未收到网关确认')
+      expect(socket.closed).toBe(true)
+      expect(await connection.connectStored()).toBe(true)
+      expect(FakeSocket.instances.at(-1)?.options.protocols).toContain('dsh-auth.previous-token')
+      connection.close()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('配对握手异常关闭时不会自动重连上次的网关', async () => {
+    vi.useFakeTimers()
+    try {
+      const {connection} = createConnection({token: 'previous-token'})
+      await connection.pair(payload)
+      const socket = FakeSocket.instances.at(-1)!
+      socket.onClose?.(1006)
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(connection.state).toBe('failed')
+      expect(FakeSocket.instances.at(-1)).toBe(socket)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('配对时使用设备子协议并在 paired 后保存 token', async () => {
     const {connection} = createConnection()
     await connection.pair(payload)
@@ -65,7 +248,7 @@ describe('GatewayConnection', () => {
     await connection.connectStored()
     const socket = FakeSocket.instances.at(-1)!
     expect(socket.options.protocols).toContain('dsh-auth.stored-token')
-    expect(Object.keys(socket.options)).not.toContain('header')
+    expect(socket.options.header).toEqual({'X-DSH-Attempt-ID': expect.stringMatching(/^reconnect-/)})
     socket.onMessage?.(JSON.stringify({kind: 'hello', protocol: 3, authenticated: true, capabilities: []}))
     expect(connection.state).toBe('connected')
   })
