@@ -97,7 +97,7 @@ export class GatewayConnection {
     this.socket = socket
     let opened = false
 
-    const failHandshake = (message: string, stage: string, errno?: number) => {
+    const failHandshake = (message: string, stage: string, errno?: number, unauthorized = false) => {
       if (generation !== this.generation || this.socket !== socket || this.state === 'connected') return
       console.warn('[DSH 网关]', attemptId, '连接失败', {
         stage, opened, elapsedMs: Date.now() - startedAt, message,
@@ -105,7 +105,8 @@ export class GatewayConnection {
       })
       this.lastError = message
       this.closeSocket()
-      if (pairing || !retry) this.setState('failed')
+      if (unauthorized && !pairing) this.options.clearCredential()
+      if (pairing || !retry || unauthorized) this.setState('failed')
       else this.scheduleReconnect()
     }
 
@@ -150,7 +151,10 @@ export class GatewayConnection {
       }
       this.scheduleReconnect()
     }
-    socket.onError = (message, errno, source) => failHandshake(socketErrorMessage(message, errno), source ?? 'socket-error', errno)
+    socket.onError = (message, errno, source) => {
+      const unauthorized = /\b(?:http(?:\/[\d.]+)?|(?:response|status)(?: code)?)[\s:]+401\b/i.test(message ?? '')
+      failHandshake(socketErrorMessage(message, errno), source ?? 'socket-error', errno, unauthorized)
+    }
     this.handshakeTimer = setTimeout(() => {
       const timeout = !retry && !pairing ? '自动连接超时' : '连接网关超时'
       failHandshake(`${timeout}，${opened ? '未收到网关确认' : '请检查手机网络和网关地址'}`, 'timeout')

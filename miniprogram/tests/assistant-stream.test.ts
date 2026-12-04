@@ -65,6 +65,32 @@ describe('临时流式状态', () => {
     expect(assistants[0].streaming).toBeFalsy()
   })
 
+  it('持久回复提交后可以接收结算帧和下一轮流式回复', () => {
+    const conversation = subscribed()
+    conversation.acceptFrame(streamFrame(1, 'start', {turn: 1}))
+    conversation.acceptFrame(streamFrame(2, 'chunk', {chunk: {type: 'text-delta', text: '第一轮'}}))
+    conversation.acceptFrame({
+      kind: 'event', sessionId: 's1', seq: 11, time: 1,
+      event: {type: 'assistant/message', data: {turn: 1, message: {content: [{type: 'text', text: '第一轮'}]}}},
+    })
+    expect(conversation.acceptFrame(streamFrame(3, 'end', {outcome: {kind: 'committed', seq: 11}}))).toBe(true)
+    conversation.acceptFrame(streamFrame(4, 'start', {turn: 2, attemptId: 'attempt-2'}))
+    conversation.acceptFrame(streamFrame(5, 'chunk', {attemptId: 'attempt-2', index: 0,
+      chunk: {type: 'text-delta', text: '第二轮'}}))
+    expect(conversation.items.map(item => item.text)).toEqual(['第一轮', '第二轮'])
+    expect(conversation.streamError).toBeNull()
+  })
+
+  it('重新取得的快照同步其历史分页边界', () => {
+    const conversation = subscribed()
+    conversation.acceptFrame({kind: 'history', sessionId: 's1', historyFormatVersion: 4,
+      hasMore: true, nextBeforeSeq: 2, events: []})
+    conversation.acceptFrame({kind: 'session-snapshot', sessionId: 's1', subscriptionId: 'sub-1',
+      streamId: 'stream-2', cursor: 12, historyFormatVersion: 4, hasMore: true, nextBeforeSeq: 10,
+      events: [], assistantStream: {revision: 0}})
+    expect(conversation.nextBeforeSeq).toBe(10)
+  })
+
   it('快照恢复紧凑流分片', () => {
     const conversation = new ConversationStore()
     conversation.selectSession('s1')

@@ -160,8 +160,11 @@ export default function FileWorkspace({snapshot, workspacePath, actions}: {
               </Text>)}
           </View>
 
+          {snapshot.filesTruncated && <View className='empty-state'>目录条目过多，仅显示部分文件</View>}
+          {snapshot.filesLoading && <View className='empty-state'>正在读取目录…</View>}
+          {snapshot.filesError && <View className='empty-state'>{snapshot.filesError}</View>}
           {snapshot.files.length === 0
-            ? <View className='empty-state'>当前目录没有文件</View>
+            ? (!snapshot.filesLoading && !snapshot.filesError && <View className='empty-state'>当前目录没有文件</View>)
             : snapshot.files.map(entry =>
               <View key={entry.path} className='file-row'
                 onClick={() => entry.isDirectory ? actions.openDirectory(entry.path) : actions.openFile(entry.path)}>

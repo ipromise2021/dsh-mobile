@@ -303,6 +303,29 @@ describe('关闭码语义', () => {
     expect(clearCredential).not.toHaveBeenCalled()
   })
 
+  it('重连收到明确的 HTTP 401 时结束重试并清除凭证', async () => {
+    vi.useFakeTimers()
+    try {
+      const clearCredential = vi.fn()
+      const connection = new GatewayConnection({
+        createSocket: options => new FakeSocket(options),
+        installationId: 'install-id-1', deviceName: '微信小程序',
+        loadCredential: () => ({endpoint: payload.publicUrl, token: 'old-token', deviceName: '微信小程序'}),
+        saveCredential: vi.fn(), clearCredential,
+      })
+      await connection.connectStored()
+      const socket = FakeSocket.instances.at(-1)!
+      socket.onError?.('Unexpected response code: 401')
+      expect(clearCredential).toHaveBeenCalledOnce()
+      expect(connection.state).toBe('failed')
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(FakeSocket.instances.at(-1)).toBe(socket)
+      connection.close()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('仅鉴权失败 4001 时才清除凭证', () => {
     const clearCredential = vi.fn()
     const stored: StoredConnection = {endpoint: payload.publicUrl, token: 'bad', deviceName: '微信小程序'}

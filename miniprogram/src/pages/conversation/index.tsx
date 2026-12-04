@@ -277,12 +277,12 @@ export default function ConversationPage() {
       {activeSessionId && !snapshot.subagent &&
         <ScrollView scrollX className='toolbar-chips-scroll'>
           <View className='toolbar-chips'>
-            <Button className={`toolbar-chip ${changesCount > 0 ? 'accent' : ''}`} onClick={() => {
+            {snapshot.canBrowseFiles && <Button className={`toolbar-chip ${changesCount > 0 ? 'accent' : ''}`} onClick={() => {
               setShowFiles(true); appStore.listFiles()
             }}>
               <AppIcon name='files' className='toolbar-chip-icon' />
               <Text>文件{changesCount > 0 ? ` · ${changesCount}改` : ''}</Text>
-            </Button>
+            </Button>}
             <Button className='toolbar-chip' onClick={() => {
               setWorkTab('tasks'); appStore.requestTasks(); appStore.requestGoal()
             }}>
@@ -424,9 +424,9 @@ export default function ConversationPage() {
       : <Composer snapshot={snapshot}
         workspacePath={session?.cwd ?? workspace?.path}
         workspaceTitle={workspace?.title}
-        onOpenFiles={activeSessionId && !snapshot.subagent ? () => { setShowFiles(true); appStore.listFiles() } : undefined}
+        onOpenFiles={activeSessionId && !snapshot.subagent && snapshot.canBrowseFiles ? () => { setShowFiles(true); appStore.listFiles() } : undefined}
         onAttach={activeSessionId && !snapshot.subagent && snapshot.capabilities.files ? () => { void pickAndUploadAttachments() } : undefined}
-        onConfigureModel={activeSessionId && !snapshot.subagent ? () => setConfigMode('model') : undefined}
+        onConfigureModel={activeSessionId && !snapshot.subagent && snapshot.canSelectModel ? () => setConfigMode('model') : undefined}
         onConfigurePermission={activeSessionId && !snapshot.subagent ? () => setConfigMode('permission') : undefined} />}
 
     {toolDetail &&
@@ -498,7 +498,11 @@ export default function ConversationPage() {
         openDirectory: path => appStore.listFiles(path),
         openFile: async path => {
           const result = await appStore.downloadFile(path)
-          if (!result) return
+          if (!result) {
+            const title = appStore.snapshot.error
+            if (title) void Taro.showToast({title, icon: 'none'})
+            return
+          }
           if (result.kind === 'text') {
             setTextPreview({title: path.split('/').pop() ?? path, content: result.preview})
             return

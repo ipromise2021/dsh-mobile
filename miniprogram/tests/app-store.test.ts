@@ -60,6 +60,89 @@ describe('AppStore', () => {
     expect(sent).toEqual(expect.arrayContaining(['workspaces', 'sessions']))
   })
 
+  it('精简小程序网关只请求首版会话接口', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    socket().onMessage?.(JSON.stringify({kind: 'hello', protocol: 3, authenticated: true,
+      capabilities: ['miniprogram-gateway-v1', 'session-create', 'assistant-stream-v1']}))
+    expect(socket().sent.map(line => JSON.parse(line).type)).toEqual(['workspaces', 'sessions'])
+
+    socket().sent.length = 0
+    store.selectSession('s1')
+    expect(socket().sent.map(line => JSON.parse(line).type)).toEqual(['subscribe', 'history'])
+    expect(store.listFiles()).toBe(false)
+    socket().onMessage?.(JSON.stringify({kind: 'history', sessionId: 's1', historyFormatVersion: 4,
+      events: [{type: 'workspace/changes', seq: 5, time: 1, data: {turn: 1}}]}))
+    expect(socket().sent.map(line => JSON.parse(line).type)).toEqual(['subscribe', 'history'])
+
+    socket().sent.length = 0
+    store.resume()
+    expect(socket().sent.map(line => JSON.parse(line).type)).toEqual(['workspaces', 'sessions', 'subscribe', 'history'])
+  })
+
+  it('升级的小程序网关可请求模型和文件，并忽略上一会话的结果', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    const receive = (frame: object) => socket().onMessage?.(JSON.stringify(frame))
+    receive({kind: 'hello', protocol: 3, authenticated: true,
+      capabilities: ['miniprogram-gateway-v1', 'session-model-catalog', 'file-downloads']})
+    socket().sent.length = 0
+    store.selectSession('s1')
+    expect(store.listFiles()).toBe(true)
+    const sent = socket().sent.map(line => JSON.parse(line))
+    expect(sent.map(f => f.type)).toEqual(['subscribe', 'history', 'models', 'file-list'])
+    const requestId = sent.at(-1).requestId
+    receive({kind: 'file-list', sessionId: 'old', requestId, entries: [{name: 'old', path: 'old', kind: 'file'}]})
+    expect(store.snapshot.files).toEqual([])
+    receive({kind: 'file-list', sessionId: 's1', requestId, entries: [{name: 'a.md', path: 'a.md', kind: 'file'}]})
+    expect(store.snapshot.files[0].path).toBe('a.md')
+    store.listFiles('missing')
+    const failedId = JSON.parse(socket().sent.at(-1)!).requestId
+    expect(store.snapshot.filesLoading).toBe(true)
+    receive({kind: 'error', sessionId: 's1', requestId: failedId, requestType: 'file-list', message: '文件不存在'})
+    expect(store.snapshot.filesLoading).toBe(false)
+    expect(store.snapshot.filesError).toBe('文件不存在')
+    receive({kind: 'models', sessionId: 'old', current: {provider: 'old', model: 'old'}})
+    expect(store.snapshot.model).toBeNull()
+    receive({kind: 'models', sessionId: 's1', current: {provider: 'p', model: 'm1'}})
+    expect(store.snapshot.model).toMatchObject({provider: 'p', model: 'm1'})
+    expect(store.selectModel('p', 'm2', 'high')).toBe(true)
+    receive({kind: 'select-model', sessionId: 's1', selected: {provider: 'p', model: 'm2', reasoningEffort: 'high'}})
+    expect(store.snapshot.model).toEqual({provider: 'p', model: 'm2', reasoningEffort: 'high'})
+  })
+
+  it('小程序网关未声明 commands 能力时不请求命令目录', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    socket().onMessage?.(JSON.stringify({kind: 'hello', protocol: 3, authenticated: true,
+      capabilities: ['miniprogram-gateway-v1', 'session-model-catalog', 'session-config-v1',
+        'session-stats-v1', 'file-downloads']}))
+    socket().sent.length = 0
+
+    store.selectSession('s1')
+
+    const types = socket().sent.map(line => JSON.parse(line).type)
+    expect(types).toContain('models')
+    expect(types).toContain('permission-options')
+    expect(types).toContain('session-stats')
+    expect(types).not.toContain('commands')
+  })
+
+  it('打开会话时不预取独立的定时任务和插件页面数据', () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    socket().onMessage?.(JSON.stringify({kind: 'hello', protocol: 3, authenticated: true,
+      capabilities: ['miniprogram-gateway-v1', 'session-model-catalog', 'session-config-v1',
+        'session-stats-v1', 'schedule-management-v2', 'plugin-management-v1']}))
+    socket().sent.length = 0
+
+    store.selectSession('s1')
+
+    const types = socket().sent.map(line => JSON.parse(line).type)
+    expect(types).not.toContain('schedule-list')
+    expect(types).not.toContain('plugin-catalog')
+  })
+
   it('工作区与会话到达后生成可见目录', () => {
     const {store, socket} = createStore()
     store.connectStored()
@@ -795,6 +878,29 @@ describe('阶段3 文件与改动', () => {
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
 describe('下载协议', () => {
+  it('小程序专用网关报告过大文件时取消传输，不请求文件内容', async () => {
+    const {store, socket} = createStore()
+    store.connectStored()
+    const reply = (frame: object) => socket().onMessage?.(JSON.stringify(frame))
+    reply({kind: 'hello', protocol: 3, authenticated: true,
+      capabilities: ['miniprogram-gateway-v1', 'file-downloads']})
+    store.selectSession('s1')
+    socket().onSend = frame => {
+      if (frame.type === 'file-download-open') {
+        reply({kind: 'file-download-opened', requestId: frame.requestId, transferId: 'oversized',
+          sessionId: 's1', size: 32 * 1024 * 1024 + 1, chunkBytes: 512 * 1024})
+      }
+      if (frame.type === 'file-download-read') {
+        reply({kind: 'error', requestType: 'file-download-read', transferId: 'oversized', message: '不应读取文件'})
+      }
+    }
+    await expect(store.downloadFile('large.bin')).resolves.toBeNull()
+    expect(store.snapshot.error).toContain('32 MB')
+    const frames = socket().sent.map(line => JSON.parse(line))
+    expect(frames.some(frame => frame.type === 'file-download-read')).toBe(false)
+    expect(frames.at(-1)).toEqual({type: 'file-download-cancel', transferId: 'oversized'})
+  })
+
   it('同步收到打开回执，再按无 requestId 的分块响应推进字节偏移', async () => {
     const {store, socket} = createStore()
     store.connectStored()
@@ -1044,7 +1150,8 @@ describe('阶段4 投影与能力', () => {
   it('定时任务与插件目录解析', () => {
     const {store, socket} = createStore()
     store.connectStored()
-    hello(socket())
+    socket().onMessage?.(JSON.stringify({kind: 'hello', protocol: 3, authenticated: true,
+      capabilities: ['schedule-management-v2', 'plugin-management-v1']}))
     store.requestSchedules()
     const request = socket().sent.map(line => JSON.parse(line)).find(f => f.type === 'schedule-list')
     socket().onMessage?.(JSON.stringify({kind: 'schedule-list', requestId: request.requestId,
@@ -1168,7 +1275,8 @@ describe('阶段4 会话隔离与水位', () => {
   it('定时任务请求失败后不永久丢弃后续列表', () => {
     const {store, socket} = createStore()
     store.connectStored()
-    hello(socket())
+    socket().onMessage?.(JSON.stringify({kind: 'hello', protocol: 3, authenticated: true,
+      capabilities: ['schedule-management-v2']}))
     store.requestSchedules()
     const first = socket().sent.map(line => JSON.parse(line)).find(f => f.type === 'schedule-list')
     socket().onMessage?.(JSON.stringify({kind: 'error', message: 'boom', requestType: 'schedule-list'}))

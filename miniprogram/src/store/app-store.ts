@@ -39,7 +39,7 @@ import {
 } from '../domain/schedule'
 import {
   buildDownloadOpenRequest, buildDownloadReadRequest, buildFileListRequest, buildUploadChunkRequest,
-  buildUploadFinishRequest, buildUploadOpenRequest, parseFileEntries, type FileEntry,
+  buildUploadFinishRequest, buildUploadOpenRequest, MAX_MINIPROGRAM_PREVIEW_BYTES, parseFileEntries, type FileEntry,
 } from '../domain/files'
 import {sha256Hex} from '../domain/sha256'
 import {base64ToBytes, concatBytes, isTextLike, saveTempFile, TextDecoderLike} from '../platform/files'
@@ -101,6 +101,7 @@ export interface AppSnapshot {
   conversationRevision: number
   model: ModelCatalog['current']
   modelCatalog: ModelCatalog | null
+  canSelectModel: boolean
   permissions: SessionPermissions | null
   presets: PresetCatalog | null
   sessionPreset: SessionPresetState
@@ -113,6 +114,10 @@ export interface AppSnapshot {
   themePreference: 'system' | 'light' | 'dark'
   files: FileEntry[]
   filesPath: string
+  filesTruncated: boolean
+  filesLoading: boolean
+  filesError: string | null
+  canBrowseFiles: boolean
   changes: ChangesSummary | null
   activeDiff: ParsedDiff | null
   activeDiffIndex: number | null
@@ -187,6 +192,8 @@ export class AppStore {
   private commandGroups: SlashCommandGroup[] = []
   private files: FileEntry[] = []
   private filesPath = ''
+  private filesTruncated = false
+  private filesError: string | null = null
   private changes: ChangesSummary | null = null
   private changesSeq: number | null = null
   private pendingChanges: {requestId: string; seq: number} | null = null
@@ -250,6 +257,10 @@ export class AppStore {
           const error = new Error('连接已断开')
           for (const waiter of this.frameWaiters.values()) waiter.reject(error)
           for (const waiter of this.downloadReads.values()) waiter.reject(error)
+          if (this.pendingFileListId) {
+            this.pendingFileListId = null
+            this.filesError = error.message
+          }
           if (this.pendingDiff) {
             this.pendingDiff = null
             this.diffError = error.message
@@ -285,6 +296,7 @@ export class AppStore {
         conversationRevision: this.conversationRevision,
         model: this.modelCatalog?.current ?? null,
         modelCatalog: this.modelCatalog,
+        canSelectModel: this.canSelectModel,
         permissions: this.permissions,
         presets: this.presets,
         sessionPreset: this.buildSessionPresetState(),
@@ -300,6 +312,10 @@ export class AppStore {
         themePreference: this.preferences.theme,
         files: this.files,
         filesPath: this.filesPath,
+        filesTruncated: this.filesTruncated,
+        filesLoading: this.pendingFileListId !== null,
+        filesError: this.filesError,
+        canBrowseFiles: this.canBrowseFiles,
         changes: this.changes,
         activeDiff: this.activeDiff,
         activeDiffIndex: this.activeDiffIndex,
@@ -355,10 +371,7 @@ export class AppStore {
   resume(): void {
     if (this.userDisconnected) return
     if (this.connection.state === 'connected') {
-      this.connection.send(REQUESTS.workspaces())
-      this.connection.send(REQUESTS.sessions())
-      this.connection.send(REQUESTS.agentPresets())
-      this.connection.send(REQUESTS.defaults())
+      this.requestCatalog()
       if (this.selectedSessionId) this.openSession(this.selectedSessionId)
       return
     }
@@ -371,6 +384,26 @@ export class AppStore {
     this.emit()
   }
 
+  private get usesMiniprogramGateway(): boolean {
+    return this.rawCapabilities.includes('miniprogram-gateway-v1')
+  }
+
+  private get canSelectModel(): boolean {
+    return !this.usesMiniprogramGateway || this.rawCapabilities.includes('session-model-catalog')
+  }
+
+  private get canBrowseFiles(): boolean {
+    return !this.usesMiniprogramGateway || this.rawCapabilities.includes('file-downloads')
+  }
+
+  private requestCatalog(): void {
+    this.connection.send(REQUESTS.workspaces())
+    this.connection.send(REQUESTS.sessions())
+    if (this.usesMiniprogramGateway) return
+    this.connection.send(REQUESTS.agentPresets())
+    this.connection.send(REQUESTS.defaults())
+  }
+
   private handleFrame(frame: GatewayFrame) {
     const kind = frame.kind
     const sessionId = stringValue(frame.sessionId)
@@ -380,10 +413,7 @@ export class AppStore {
         ? frame.capabilities as string[] : []
       this.capabilities = capabilitiesFor(this.rawCapabilities)
       this.hostVersion = resolveHostVersion(frame)
-      this.connection.send(REQUESTS.workspaces())
-      this.connection.send(REQUESTS.sessions())
-      this.connection.send(REQUESTS.agentPresets())
-      this.connection.send(REQUESTS.defaults())
+      this.requestCatalog()
       if (this.selectedSessionId) this.openSession(this.selectedSessionId)
       this.requestSpeechCatalog()
       this.emit()
@@ -565,10 +595,13 @@ export class AppStore {
 
     if (kind === 'file-list') {
       const requestId = stringValue(frame.requestId)
+      if (sessionId && sessionId !== this.selectedSessionId) return
       if (this.pendingFileListId && requestId && requestId !== this.pendingFileListId) return
       this.pendingFileListId = null
+      this.filesError = null
       this.files = parseFileEntries(frame)
       this.filesPath = stringValue(frame.path) ?? ''
+      this.filesTruncated = frame.truncated === true
       this.emit()
       return
     }
@@ -600,12 +633,14 @@ export class AppStore {
     }
 
     if (kind === 'models') {
+      if (sessionId && sessionId !== this.selectedSessionId) return
       this.modelCatalog = parseModels(frame)
       this.emit()
       return
     }
 
     if (kind === 'select-model') {
+      if (sessionId && sessionId !== this.selectedSessionId) return
       const parsed = parseModels(frame)
       this.modelCatalog = this.modelCatalog
         ? {
@@ -902,6 +937,15 @@ export class AppStore {
       if (requestType === 'history') {
         this.conversation.loadingOlder = false
       }
+      if (requestType === 'file-list') {
+        if (this.pendingFileListId && (!requestId || requestId === this.pendingFileListId)
+          && (!sessionId || sessionId === this.selectedSessionId)) {
+          this.pendingFileListId = null
+          this.filesError = message ?? '加载文件列表失败'
+          this.emit()
+        }
+        return
+      }
       if (requestType === 'schedule-list') {
         this.pendingScheduleId = null
       }
@@ -1065,6 +1109,7 @@ export class AppStore {
   }
 
   requestSchedules(): boolean {
+    if (!this.capabilities.schedule) return false
     const requestId = createRequestId('schedule')
     this.pendingScheduleId = requestId
     return this.connection.send(buildScheduleList(requestId, undefined, 100, 0))
@@ -1143,12 +1188,16 @@ export class AppStore {
   }
 
   requestPlugins(): boolean {
+    if (!this.capabilities.plugins) return false
     return this.connection.send(buildPluginCatalog(createRequestId('plugins')))
   }
 
   setPluginEnabled(name: string, enabled: boolean): boolean {
     // 只读目录（settingsWritable=false）不得发写请求。
     if (!this.plugins || !this.plugins.managementAvailable || !this.plugins.settingsWritable) return false
+    if (this.usesMiniprogramGateway) {
+      return this.connection.send({type: 'plugin-bundle-set-enabled', requestId: createRequestId('plugin'), name, enabled})
+    }
     return this.connection.send(buildPluginSetEnabled(createRequestId('plugin'), name, enabled))
   }
 
@@ -1167,6 +1216,8 @@ export class AppStore {
     this.sessionPresetRevision = 0
     this.files = []
     this.filesPath = ''
+    this.filesTruncated = false
+    this.filesError = null
     this.changes = null
     this.changesSeq = null
     this.pendingChanges = null
@@ -1450,6 +1501,7 @@ export class AppStore {
 
   /** 语音目录 + 订阅：必须拿到可用识别器后再提交转写。 */
   requestSpeechCatalog(): boolean {
+    if (this.usesMiniprogramGateway) return false
     const sent = this.connection.send({type: 'speech-catalog', requestId: createRequestId('speech')})
     if (sent) this.connection.send({type: 'speech-subscribe', requestId: createRequestId('speech-sub')})
     return sent
@@ -1578,14 +1630,21 @@ export class AppStore {
   }
 
   listFiles(path?: string): boolean {
-    if (!this.selectedSessionId || this.subagent) return false
+    if (!this.canBrowseFiles || !this.selectedSessionId || this.subagent) return false
     const requestId = createRequestId('files')
     this.pendingFileListId = requestId
-    return this.connection.send(buildFileListRequest(this.selectedSessionId, path, requestId))
+    this.filesError = null
+    const sent = this.connection.send(buildFileListRequest(this.selectedSessionId, path, requestId))
+    if (!sent) {
+      this.pendingFileListId = null
+      this.filesError = '连接尚未就绪'
+    }
+    this.emit()
+    return sent
   }
 
   requestChanges(seq: number): boolean {
-    if (!this.selectedSessionId || this.subagent) return false
+    if (this.usesMiniprogramGateway || !this.selectedSessionId || this.subagent) return false
     const requestId = createRequestId('changes')
     this.pendingChanges = {requestId, seq}
     const sent = this.connection.send(buildChangesSummaryRequest(this.selectedSessionId, seq, requestId))
@@ -1619,7 +1678,7 @@ export class AppStore {
    * 文本类直接返回预览内容，避免让用户下载后才能看。
    */
   async downloadFile(path: string): Promise<{kind: 'saved'; path: string} | {kind: 'text'; preview: string} | null> {
-    if (!this.selectedSessionId || this.subagent) return null
+    if (!this.canBrowseFiles || !this.selectedSessionId || this.subagent) return null
     const sessionId = this.selectedSessionId
     let transferId: string | undefined
     try {
@@ -1632,6 +1691,9 @@ export class AppStore {
       if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0
         || typeof chunkBytes !== 'number' || !Number.isSafeInteger(chunkBytes) || chunkBytes <= 0) {
         throw new Error('宿主报告的文件大小无效')
+      }
+      if (this.usesMiniprogramGateway && size > MAX_MINIPROGRAM_PREVIEW_BYTES) {
+        throw new Error('文件超过 32 MB 预览上限')
       }
 
       const chunks: Uint8Array[] = []
@@ -1661,7 +1723,7 @@ export class AppStore {
       transferId = undefined
       const name = stringValue(opened.name) ?? path.split('/').pop() ?? 'file.txt'
       if (isTextLike(name)) {
-        return {kind: 'text', preview: new TextDecoderLike().decode(merged).slice(0, 4000)}
+        return {kind: 'text', preview: new TextDecoderLike().decode(merged.subarray(0, 16_000)).slice(0, 4000)}
       }
       const saved = await saveTempFile(name, merged)
       return {kind: 'saved', path: saved}
@@ -1713,12 +1775,15 @@ export class AppStore {
   }
 
   selectModel(provider: string, model: string, reasoningEffort: string | null): boolean {
-    if (!this.selectedSessionId || this.subagent) return false
+    if (!this.canSelectModel || !this.selectedSessionId || this.subagent) return false
     return this.connection.send(selectModel(this.selectedSessionId, provider, model, reasoningEffort))
   }
 
   selectPermission(value: string): boolean {
     if (!this.selectedSessionId || this.subagent) return false
+    if (this.usesMiniprogramGateway) {
+      return this.connection.send({type: 'permission', sessionId: this.selectedSessionId, name: value})
+    }
     return this.connection.send(permissionRequest(this.selectedSessionId, value))
   }
 
@@ -1806,6 +1871,15 @@ export class AppStore {
 
   requestSessionConfig(): void {
     if (!this.selectedSessionId || this.subagent) return
+    if (this.usesMiniprogramGateway) {
+      if (this.canSelectModel) this.connection.send(REQUESTS.models(this.selectedSessionId))
+      if (this.rawCapabilities.includes('session-config-v1')) {
+        this.connection.send(REQUESTS.permissionOptions(this.selectedSessionId))
+      }
+      if (this.rawCapabilities.includes('session-stats-v1')) this.requestSessionStats()
+      if (this.capabilities.commands) this.connection.send(commandsRequest(this.selectedSessionId, 'zh-CN'))
+      return
+    }
     this.connection.send(REQUESTS.permissionOptions(this.selectedSessionId))
     this.connection.send(REQUESTS.models(this.selectedSessionId))
     this.connection.send(commandsRequest(this.selectedSessionId, 'zh-CN'))
@@ -1820,7 +1894,8 @@ export class AppStore {
   }
 
   requestSessionStats(): void {
-    if (!this.selectedSessionId || this.subagent) return
+    if ((this.usesMiniprogramGateway && !this.rawCapabilities.includes('session-stats-v1'))
+      || !this.selectedSessionId || this.subagent) return
     this.connection.send({type: 'session-stats', sessionId: this.selectedSessionId})
     this.connection.send({type: 'context-usage', sessionId: this.selectedSessionId})
   }

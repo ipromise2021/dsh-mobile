@@ -62,6 +62,10 @@ export class ConversationStore {
     this.attemptTurn = undefined
     this.chunks = []
     this.nextIndex = 0
+    this.clearTransientItems()
+  }
+
+  private clearTransientItems() {
     this.transientItemId = null
     this.items = this.items.filter(item => !item.streaming)
   }
@@ -109,6 +113,11 @@ export class ConversationStore {
     if (version !== null) this.historyFormatVersion = version
     this.items = []
     this.applyEvents(events)
+    if (typeof frame.hasMore === 'boolean') {
+      this.hasMore = frame.hasMore
+      this.nextBeforeSeq = typeof frame.nextBeforeSeq === 'number' ? frame.nextBeforeSeq : null
+      this.loadingOlder = false
+    }
 
     // 历史装好后再挂活动流，二者必须同时呈现；快照的流携带独立游标。
     const stream = objectValue(frame.assistantStream)
@@ -191,10 +200,10 @@ export class ConversationStore {
     if (record.seq < 0) return false
 
     if ((type === 'assistant/message' || type === 'assistant/attempt') && this.attemptId) {
-      const eventTurn = typeof event.turn === 'number' ? event.turn : undefined
-      // 最终提交的助手消息是权威内容；缺少 turn 时也必须收束临时流，避免重复展示。
-      if (eventTurn === undefined || this.attemptTurn === undefined || eventTurn === this.attemptTurn) {
-        this.clearAttempt()
+      const turn = record.data?.turn
+      // 持久回复接管显示，流身份和索引保留到后续 end 帧完成结算。
+      if (typeof turn !== 'number' || this.attemptTurn === undefined || turn === this.attemptTurn) {
+        this.clearTransientItems()
       }
     }
     this.applyEvents([record])

@@ -26,6 +26,7 @@ export function parseFileEntries(frame: unknown): FileEntry[] {
 
 /** 与宿主一致的客户端上限：超过则不发请求，直接提示。 */
 export const MAX_UPLOAD_BYTES = 512 * 1024 * 1024
+export const MAX_MINIPROGRAM_PREVIEW_BYTES = 32 * 1024 * 1024
 
 export function exceedsUploadLimit(size: number): boolean {
   return size > MAX_UPLOAD_BYTES
